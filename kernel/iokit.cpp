@@ -22,6 +22,7 @@
 
 #include "gpu.h"
 #include "guest_profile.h"
+#include "host_battery.h"
 #include "hostlink.h"
 #include "iosurface.h"
 #include "iokit_abi.h"
@@ -501,6 +502,54 @@ bool conforms(const Node& n, const std::string& cls) {
   for (const auto& c : n.chain)
     if (c == cls) return true;
   return n.cls == cls;
+}
+
+Value number(uint64_t n) {
+  Value v;
+  v.t = Value::kNumber;
+  v.num = n;
+  return v;
+}
+
+Value boolean(bool b) {
+  Value v;
+  v.t = Value::kBool;
+  v.b = b;
+  return v;
+}
+
+void set_prop(Value& props, const char* name, const Value& value) {
+  for (auto& [key, old] : props.dict)
+    if (key == name) {
+      old = value;
+      return;
+    }
+  props.dict.emplace_back(name, value);
+}
+
+// IOPS properties are live host values, unlike the rest of the prepared registry. Android
+// publishes a fresh sample atomically, so each forked guest sees the same battery as the app.
+Value battery_props(const Node& node, const char* only = nullptr) {
+  Value props = node.props;
+  const auto s = host_battery::read();
+  const bool valid = s.present != 0 && s.level >= 0;
+  set_prop(props, "CurrentCapacity", number(valid ? s.level : 0));
+  set_prop(props, "MaxCapacity", number(100));
+  set_prop(props, "DesignCapacity", number(100));
+  set_prop(props, "BatteryInstalled", boolean(valid));
+  set_prop(props, "ExternalConnected", boolean(valid && s.plugged != 0));
+  set_prop(props, "IsCharging", boolean(valid && s.status == 2));
+  set_prop(props, "FullyCharged", boolean(valid && s.status == 5));
+  if (s.voltage >= 0) set_prop(props, "Voltage", number(s.voltage));
+  if (s.temperature >= 0) set_prop(props, "Temperature", number(s.temperature * 100));
+  if (s.current != host_battery::kUnknown)
+    set_prop(props, "InstantAmperage", number(static_cast<uint64_t>(static_cast<int64_t>(-s.current))));
+  if (s.full_charge >= 0) set_prop(props, "AppleRawMaxCapacity", number(s.full_charge));
+  if (only) {
+    if (const Value* v = props.get(only)) return *v;
+    return {};
+  }
+  return props;
 }
 
 int plane_bit(const std::string& plane) { return plane == "IODeviceTree" ? 2 : 1; }
@@ -1494,7 +1543,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (!need_node()) return true;
       std::string nm = rd.cstr();
       uint32_t cap = rd.u32();
+      Value live;
       const Value* v = g_nodes[node].props.get(nm.c_str());
+      if (conforms(g_nodes[node], "IOPMPowerSource")) {
+        live = battery_props(g_nodes[node], nm.c_str());
+        v = live.t == Value::kNone ? nullptr : &live;
+      }
       std::string bytes;
       if (!v || !prop_bytes(*v, &bytes)) { out.ret = v ? kIOReturnBadArgument : kIOReturnNotFound; return true; }
       if (bytes.size() > cap) bytes.resize(cap);
@@ -1515,8 +1569,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         options = rd.u32();
       }
       const Value* v = nullptr;
-      for (int c = node; c >= 0 && !v; c = (options & 2) ? g_nodes[c].parent : -1)
-        v = g_nodes[c].props.get(nm.c_str());
+      Value live;
+      if (conforms(g_nodes[node], "IOPMPowerSource")) {
+        live = battery_props(g_nodes[node], nm.c_str());
+        v = live.t == Value::kNone ? nullptr : &live;
+      } else
+        for (int c = node; c >= 0 && !v; c = (options & 2) ? g_nodes[c].parent : -1)
+          v = g_nodes[c].props.get(nm.c_str());
       // Once a process for each: the compositor asks its display for two of them (underrun,
       // IdleState) every few frames.
       if (log_on(Log::kMissing) &&
@@ -1552,7 +1611,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     }
     case 2811: case 2878: case 2888: {  // get_properties (XML), _bin, _bin_buf(buf, bufsize)
       if (!need_node()) return true;
-      Value all = g_nodes[node].props;
+      Value all = conforms(g_nodes[node], "IOPMPowerSource") ? battery_props(g_nodes[node]) : g_nodes[node].props;
       if (all.t != Value::kDict) all.t = Value::kDict;
       std::vector<uint8_t> bytes;
       if (rq.id == 2811) {

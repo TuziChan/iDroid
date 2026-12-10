@@ -78,4 +78,18 @@ func TestRegistryUsesTargetDeviceAndCapabilities(t *testing.T) {
 	if findTestClass(root, "IOMobileFramebufferShim") == nil {
 		t.Fatal("the target display node did not get a framebuffer service")
 	}
+	battery := findTestClass(root, "AppleSmartBattery")
+	if battery == nil {
+		t.Fatal("IOPS has no internal battery service")
+	}
+	powerSource := false
+	for _, class := range battery.chain {
+		powerSource = powerSource || class == "IOPMPowerSource"
+	}
+	if !powerSource {
+		t.Fatalf("battery chain = %v", battery.chain)
+	}
+	if typ, _ := battery.props.get("Type"); typ.(vStr) != "InternalBattery" {
+		t.Fatalf("battery type = %v", typ)
+	}
 }

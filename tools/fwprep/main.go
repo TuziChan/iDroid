@@ -47,6 +47,8 @@ func main() {
 		err = registryCmd(os.Args[2:])
 	case "data":
 		err = dataCmd(os.Args[2:])
+	case "timezone":
+		err = timezoneCmd(os.Args[2:])
 	case "decrypt":
 		err = decryptCmd(os.Args[2:])
 	case "job":
@@ -72,6 +74,7 @@ func usage() {
        fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] DIR
        fwprep registry -target TARGET.json DEVICETREE OUT.bin
        fwprep data -target TARGET.json -root DIR -ikernel PATH [-lockscreen]
+       fwprep timezone -root DIR -zone Asia/Shanghai
        fwprep job -target TARGET.json -root DIR`)
 	os.Exit(2)
 }

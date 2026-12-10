@@ -16,6 +16,7 @@ add_executable(ikernel
   kernel/guest_profile.cpp
   kernel/guest_profile_wire.cpp
   kernel/host_backend.cpp
+  kernel/host_battery.cpp
   kernel/darwin.cpp
   kernel/vm.cpp
   kernel/loader.cpp

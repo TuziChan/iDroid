@@ -335,6 +335,12 @@ func buildRegistry(t *target, dt *dtNode) *regNode {
 		service("IOPMrootDomain", "IOPMrootDomain", base,
 			vDict{{"SleepSupported", vBool(false)}, {"System Capabilities", vNum(0x1f)}}, id),
 		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id), // IOSurface matches it by this name
+		// IOPS finds the battery through IOPMPowerSource. Its live values are supplied by
+		// ikernel from Android's BatteryManager, not stored in this read-only registry.
+		service("AppleSmartBattery", "AppleSmartBattery",
+			append([]string{"IOPMPowerSource"}, base...), vDict{{"Type", vStr("InternalBattery")},
+				{"MaxCapacity", vNum(100)}, {"CurrentCapacity", vNum(0)},
+				{"ExternalConnected", vBool(false)}, {"IsCharging", vBool(false)}}, id),
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),

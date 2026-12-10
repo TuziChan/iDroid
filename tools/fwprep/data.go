@@ -42,10 +42,13 @@ func prepareData(t *target, root, ikernel string, lockscreen bool) error {
 	if err := os.Chmod(filepath.Join(v, "keybags"), 0o700); err != nil {
 		return err
 	}
+	// A new Data volume starts at UTC. A later boot's fwprep timezone (or a user's choice)
+	// owns this link: preparing the other files must not put the phone back at UTC.
 	localtime := filepath.Join(v, "db/timezone/localtime")
-	os.Remove(localtime)
-	if err := os.Symlink("/usr/share/zoneinfo/UTC", localtime); err != nil {
-		return err
+	if _, err := os.Lstat(localtime); os.IsNotExist(err) {
+		if err := os.Symlink("/usr/share/zoneinfo/UTC", localtime); err != nil {
+			return err
+		}
 	}
 
 	if err := makeDisk(root, ikernel); err != nil {

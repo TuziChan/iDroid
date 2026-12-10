@@ -57,6 +57,7 @@ final class Kernel {
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
         GuestFiles.install(c, new File(home, "root"));  // speaker, installer, an 8-bit framebuffer
+        HostBattery.start(c);
         cmd.addAll(Gpu.start(c, target, home));
         cmd.addAll(lines(new File(home, "ikernel.args")));
         java.util.List<String> program = lines(new File(home, "ikernel.run"));

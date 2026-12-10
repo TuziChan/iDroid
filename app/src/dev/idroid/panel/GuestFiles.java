@@ -34,6 +34,23 @@ final class GuestFiles {
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         if (copy(c, "assets/installer/", new File(root, "usr/libexec")) > 0) installerJob(c, root);
         shallowFramebuffer(root);
+        syncTimeZone(c, root);
+    }
+
+    /** The phone's clock uses Android's zone, not a fixed offset or the install machine's. */
+    static void syncTimeZone(Context c, File root) {
+        String zone = java.util.TimeZone.getDefault().getID();
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        try {
+            Process p = new ProcessBuilder(fwprep.getPath(), "timezone", "-root", root.getPath(),
+                    "-zone", zone).redirectErrorStream(true).start();
+            byte[] error = readAll(p.getInputStream());
+            if (p.waitFor() != 0) throw new IOException(new String(error, java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "cannot select the Android time zone " + zone, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

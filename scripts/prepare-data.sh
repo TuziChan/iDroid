@@ -17,3 +17,7 @@ dsh "mkdir -p $DEV"
 dput build/android/fwprep $DEV/fwprep
 dput "$IDROID_TARGET_MANIFEST" $DEV/target.json
 dsh "$DEV/fwprep data -target $DEV/target.json -root $D/root -ikernel $IK ${IDROID_LOCKSCREEN:+-lockscreen}"
+ZONE=$(adb shell getprop persist.sys.timezone | tr -d '\r')
+if [ -n "$ZONE" ]; then
+  dsh "$DEV/fwprep timezone -root $D/root -zone '$ZONE'"
+fi
