@@ -36,6 +36,10 @@ jobs:
         with:
           fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
 
+      - name: Version tags
+        if: github.repository != 'tiann/iDroid'
+        run: git fetch --no-tags https://github.com/tiann/iDroid.git 'refs/tags/v*:refs/tags/v*'
+
       - name: Toolchains
         run: |
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
@@ -95,7 +99,7 @@ jobs:
         run: |
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
-          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          if grep -E '^build-apk.sh: no build/(gpu|guest-audio|guest-installer)' build/apk.log; then exit 1; fi
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
