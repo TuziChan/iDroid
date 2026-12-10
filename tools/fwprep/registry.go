@@ -345,6 +345,15 @@ func buildRegistry(t *target, dt *dtNode) *regNode {
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
+		// IONetworkStack is a software object, not a hardware capability: configd's
+		// InterfaceNamer opens it, and only then publishes the IOKit-quiet state that
+		// SystemConfiguration clients block on (Settings' dispatch_once in
+		// __wait_for_IOKit_to_quiesce). With no stack object it never publishes Quiet,
+		// so those clients wait out the 300 s WaitStackTimeout and watchdog-kill first.
+		// No IONetworkInterface nodes exist (no Wi-Fi hardware): the registry is quiet
+		// from boot, nothing is named through the stack, and its user-client methods
+		// answer kIOReturnUnsupported at once.
+		service("IONetworkStack", "IONetworkStack", base, nil, id),
 	}
 	// Storage: the NVMe-backed APFS container and its volumes, as the boot sees them.
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}

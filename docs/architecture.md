@@ -28,6 +28,16 @@ app and links are structured, and where everything lives in the repository.
   are HID event services. With GPU acceleration, Metal runs over Vulkan on the phone's GPU
   ([gpu/README.md](../gpu/README.md)). Speaker output is handled by iDroid's own driver
   inside iOS (`guest/audio`), loaded by iOS's audio server as a third-party plugin.
+- **Absent hardware fails like a failed part, never like a hung one.** A capability the
+  target does not have (`capabilities` in `firmware/targets/*.json`) is absent from the
+  registry, so IOKit matching returns an empty iterator at once and DeviceTree-keyed
+  launchd jobs never load (Wi-Fi and cellular work this way); device nodes without a
+  backend answer `ENODEV` immediately. IOKit lifecycle waits always complete: the registry
+  is never busy, and `IONetworkStack` is published even with no network interfaces,
+  because configd's InterfaceNamer releases SystemConfiguration's IOKit-quiet waiters
+  only after opening that object — without it they wait 300 s and get watchdog-killed.
+  Never publish a capability without its service contract: a node that exists but never
+  answers is how applications hang.
 - **The Android app is the phone.** The app packages `ikernel` (and `fwprep` / `gpu-host`
   where built) as native libraries under `lib/arm64/`, stores the firmware in its private
   data directory, boots `launchd` when opened, presents the screen, and plays audio. Every

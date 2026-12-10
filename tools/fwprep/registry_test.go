@@ -92,4 +92,9 @@ func TestRegistryUsesTargetDeviceAndCapabilities(t *testing.T) {
 	if typ, _ := battery.props.get("Type"); typ.(vStr) != "InternalBattery" {
 		t.Fatalf("battery type = %v", typ)
 	}
+	// Without IONetworkStack, configd's InterfaceNamer publishes its Quiet state only
+	// after 300 s, and SystemConfiguration's waiters (Settings) hang that long.
+	if findTestClass(root, "IONetworkStack") == nil {
+		t.Fatal("configd's InterfaceNamer has no IONetworkStack to open")
+	}
 }
