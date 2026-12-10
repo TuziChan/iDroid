@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Host-native test of the exact profile wire parser used by ikernel, plus both link headers.
 #include <cstdio>
 #include <cstdlib>

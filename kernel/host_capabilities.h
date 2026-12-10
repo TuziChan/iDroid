@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Runtime capabilities of the Android/Linux host. These describe what the host offers,
 // not what the selected virtual iPhone/iPad claims in sysctl.
 #pragma once

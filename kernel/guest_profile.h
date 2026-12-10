@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // The device and firmware personality prepared by fwprep from firmware/targets/*.json.
 // The file is read-only after its atomic installation and inherited by every guest process.
 #pragma once

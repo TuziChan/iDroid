@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Installs the selected target's native profile through fwprep on the device. fwprep checks
 # the existing target marker and atomically writes both files; scripts must not overwrite the
 # marker themselves. Requires scripts/device.sh and scripts/target.sh to have been sourced.

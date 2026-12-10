@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package main
 
 import (
@@ -121,6 +123,15 @@ func loadTarget(path string) (*target, error) {
 	return t, nil
 }
 
+func cleanRelativePath(value string) bool {
+	if value == "" || strings.HasPrefix(value, "/") || strings.Contains(value, `\`) || filepath.IsAbs(value) ||
+		(len(value) >= 2 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':') {
+		return false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(value)))
+	return clean == value && clean != "." && clean != ".." && !strings.HasPrefix(clean, "../")
+}
+
 func (t *target) validate() error {
 	if t.SchemaVersion != 1 {
 		return fmt.Errorf("schema version %d, this fwprep supports 1", t.SchemaVersion)
@@ -131,6 +142,9 @@ func (t *target) validate() error {
 	if t.OS.Version == "" || t.OS.Build == "" || t.OS.BootProgram == "" || t.OS.DyldPath == "" ||
 		t.OS.CryptexRoot == "" || t.OS.CryptexHostPath == "" || t.ABI.CacheBasename == "" {
 		return errors.New("the OS, dyld, cryptex and cache paths must all be present")
+	}
+	if !cleanRelativePath(t.OS.CryptexHostPath) || !cleanRelativePath(t.OS.LaunchdJobCache) {
+		return errors.New("host output paths must be clean, relative paths inside the guest root")
 	}
 	if !strings.HasPrefix(t.OS.BootProgram, "/") || !strings.HasPrefix(t.OS.DyldPath, "/") ||
 		!strings.HasPrefix(t.OS.CryptexRoot, "/") || strings.Contains(t.ABI.CacheBasename, "/") {
@@ -234,6 +248,15 @@ func ensureTargetRoot(t *target, root string) error {
 	marker := filepath.Join(root, "System/Library/Caches/idroid/target.json")
 	b, err := os.ReadFile(marker)
 	if os.IsNotExist(err) {
+		cache := filepath.Join(t.cacheHostDir(root), t.ABI.CacheBasename)
+		if _, cacheErr := os.Stat(cache); cacheErr == nil {
+			// Verify an old root's actual firmware before claiming it with a marker.
+			return checkCacheUUIDFile(t, cache)
+		} else if !os.IsNotExist(cacheErr) {
+			return cacheErr
+		} else if _, bootErr := os.Stat(filepath.Join(root, filepath.FromSlash(t.OS.BootProgram))); bootErr == nil {
+			return fmt.Errorf("existing root has no shared cache for target %s", t.ID)
+		}
 		return nil
 	}
 	if err != nil {

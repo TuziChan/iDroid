@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Host-side I/O backends. These are narrow, static interfaces: no guest trap or Mach IPC
 // hot path crosses a plugin/RPC boundary. The Android loopback implementation is the default;
 // another backend can provide the same panel, input and speaker operations without changing

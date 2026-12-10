@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Target/profile tests that need no device or iOS SDK. On Windows, run in Git Bash with Go
 # and a MinGW gcc/g++ on PATH (the normal Mac/Linux build needs no extra C toolchain).
 set -e

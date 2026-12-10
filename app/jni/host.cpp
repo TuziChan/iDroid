@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // The app's native host capability report. The CPU feature decision is shared with ikernel;
 // Java supplies only the Android API level and presentation of the result.
 #include <jni.h>

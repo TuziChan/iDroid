@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Version-sensitive private IOKit structures. A target's abi.ioKitLayout is checked by the
 // profile parser before any guest starts; these offsets are never selected by product name.
 #pragma once

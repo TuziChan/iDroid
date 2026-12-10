@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Native, device-side tests of the target profile parser and the two wire headers.
 #include <cstdio>
 #include <cstdlib>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // The target profile's portable, read-only wire parser. No Android or Darwin headers are
 // needed here, so host CI can validate exactly the bytes ikernel will consume.
 #include "guest_profile.h"

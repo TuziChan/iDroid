@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # The firmware/device target, independent of IDROID_TARGET=shell|app (where it runs).
 # Set IDROID_TARGET_MANIFEST and IDROID_DEVICE_TREE for another device/firmware.
 IDROID_TARGET_MANIFEST="${IDROID_TARGET_MANIFEST:-firmware/targets/ios27-24b156-iphone14,7.json}"
