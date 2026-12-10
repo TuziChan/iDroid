@@ -79,6 +79,8 @@ final class GuestTarget {
             members.add(member);
         }
         installWeights = root.getJSONObject("installWeights");
+        for (String step : new String[] {"system", "cryptex", "cache", "registry", "data"})
+            if (installWeights.optLong(step) <= 0) throw new JSONException("missing install weight " + step);
         if (members.size() != 3 || !roles.contains("system") || !roles.contains("cryptex")
                 || !roles.contains("deviceTree") || total() <= 0 || cacheUuid.length() != 36)
             throw new JSONException("incomplete firmware target");
@@ -117,15 +119,19 @@ final class GuestTarget {
         }
     }
 
+    void writeManifest(File file) throws IOException {
+        writeAtomic(file, json.getBytes(StandardCharsets.UTF_8));
+    }
+
     static void prepareManifest(Context c, File file) throws IOException {
         writeAtomic(file, get(c).json.getBytes(StandardCharsets.UTF_8));
     }
 
     /** Installs the selected target and regenerates the native profile on every app update. */
-    static void prepare(Context c, File root) throws IOException, InterruptedException {
+    static void prepare(Context c, GuestTarget target, File root) throws IOException, InterruptedException {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File manifest = new File(Kernel.home(c), "target.active.json");
-        prepareManifest(c, manifest);
+        target.writeManifest(manifest);
         Process p = new ProcessBuilder(libs + "/libfwprep.so", "profile",
                 "-target", manifest.getPath(), "-root", root.getPath())
                 .redirectErrorStream(true).start();

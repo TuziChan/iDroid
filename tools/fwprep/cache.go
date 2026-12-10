@@ -321,42 +321,47 @@ func checkCacheUUIDFile(t *target, path string) error {
 }
 
 func applyCodePatches(b []byte, patches []codePatch) (int, error) {
+	maps := plainMappings(b)
+	for _, m := range maps {
+		if m.foff > uint64(len(b)) || m.size > uint64(len(b))-m.foff {
+			return 0, fmt.Errorf("cache mapping at %#x extends beyond its file", m.addr)
+		}
+	}
 	done := 0
 	for _, p := range patches {
-		mapped := false
-		for _, m := range plainMappings(b) {
+		var chosen *mapping
+		var offset uint64
+		for i := range maps {
+			m := &maps[i]
 			if p.addr < m.addr || p.addr >= m.addr+m.size {
 				continue
 			}
-			mapped = true
-			off := m.foff + p.addr - m.addr
 			bytesNeeded := uint64(len(p.words)) * 4
-			if p.addr+bytesNeeded > m.addr+m.size || off+bytesNeeded > uint64(len(b)) {
+			if p.addr+bytesNeeded > m.addr+m.size {
 				return done, fmt.Errorf("patch at %#x extends beyond its mapping", p.addr)
 			}
-			same := true
-			for i, w := range p.words {
-				same = same && le.Uint32(b[off+uint64(i)*4:]) == w
+			off := m.foff + p.addr - m.addr
+			patched, original := true, true
+			for w := range p.words {
+				have := le.Uint32(b[off+uint64(w)*4:])
+				patched = patched && have == p.words[w]
+				original = original && have == p.expect[w]
 			}
-			if !same {
-				if len(p.expect) != len(p.words) {
-					return done, fmt.Errorf("patch at %#x has no complete original-instruction guard", p.addr)
-				}
-				for i, w := range p.expect {
-					if have := le.Uint32(b[off+uint64(i)*4:]); have != w {
-						return done, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
-					}
-				}
-				for i, w := range p.words {
-					le.PutUint32(b[off+uint64(i)*4:], w)
-				}
+			if !patched && !original {
+				return done, fmt.Errorf("patch at %#x has unexpected original instructions", p.addr)
 			}
-			done++
-			break
+			if chosen != nil {
+				return done, fmt.Errorf("patch at %#x occurs in more than one cache mapping", p.addr)
+			}
+			chosen, offset = m, off
 		}
-		if mapped {
+		if chosen == nil {
 			continue
 		}
+		for i, w := range p.words {
+			le.PutUint32(b[offset+uint64(i)*4:], w)
+		}
+		done++
 	}
 	return done, nil
 }
@@ -400,8 +405,8 @@ func manifestPatches(t *target) []codePatch {
 	return patches
 }
 
-// prepareCache prepares the cache files in dir in place and deletes what the device has no
-// use for (the symbols, the atlas).
+// prepareCache applies the whole target patch set after rebasing the cache files. The set may
+// be split between the main cache and subcaches, so completeness is checked across all files.
 func prepareCache(t *target, dir string, o Options, progress func(done, total int)) error {
 	if err := checkCacheUUIDFile(t, filepath.Join(dir, t.ABI.CacheBasename)); err != nil {
 		return fmt.Errorf("target firmware check: %w", err)
@@ -420,11 +425,14 @@ func prepareCache(t *target, dir string, o Options, progress func(done, total in
 				return err
 			}
 		default:
-			files = append(files, p)
+			if isCacheDataFile(t.ABI.CacheBasename, filepath.Base(p)) {
+				files = append(files, p)
+			}
 		}
 	}
 	// The files are independent of each other: `workers` at once.
 	var done atomic.Int64
+	var patched atomic.Int64
 	var failure error
 	var mu sync.Mutex
 	next := make(chan string)
@@ -434,7 +442,8 @@ func prepareCache(t *target, dir string, o Options, progress func(done, total in
 		go func() {
 			defer wg.Done()
 			for p := range next {
-				err := prepareCacheFile(t, p, patchSet, o)
+				count, err := prepareCacheFile(t, p, patchSet, o)
+				patched.Add(int64(count))
 				mu.Lock()
 				if err != nil && failure == nil {
 					failure = fmt.Errorf("%s: %w", filepath.Base(p), err)
@@ -452,12 +461,16 @@ func prepareCache(t *target, dir string, o Options, progress func(done, total in
 	}
 	close(next)
 	wg.Wait()
+	if failure == nil && patched.Load() != int64(len(patchSet)) {
+		return fmt.Errorf("target patch set: found %d of %d patches across the cache files", patched.Load(), len(patchSet))
+	}
 	return failure
 }
 
-func prepareCacheFile(t *target, path string, patches []codePatch, o Options) error {
+func prepareCacheFile(t *target, path string, patches []codePatch, o Options) (int, error) {
 	main := filepath.Base(path) == t.ABI.CacheBasename
-	return mapFile(path, func(b []byte) error {
+	count := 0
+	err := mapFile(path, func(b []byte) error {
 		if main {
 			if err := checkCacheUUID(t, b); err != nil {
 				return err
@@ -481,11 +494,10 @@ func prepareCacheFile(t *target, path string, patches []codePatch, o Options) er
 			}
 		}
 		n, err := applyCodePatches(b, patches)
-		if main && len(patches) > 0 && n != len(patches) && err == nil {
-			return fmt.Errorf("main cache applied %d of %d target patches", n, len(patches))
-		}
+		count = n
 		return err
 	})
+	return count, err
 }
 
 // mapFile gives fn a writable mapping of the file. Its platform implementations keep
@@ -500,6 +512,7 @@ func patchCache(t *target, dir string, patches []codePatch) error {
 	if err != nil {
 		return err
 	}
+	found := 0
 	for _, p := range all {
 		if !isCacheDataFile(t.ABI.CacheBasename, filepath.Base(p)) {
 			continue
@@ -508,11 +521,15 @@ func patchCache(t *target, dir string, patches []codePatch) error {
 			if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
 				return nil
 			}
-			_, err := applyCodePatches(b, patches)
+			n, err := applyCodePatches(b, patches)
+			found += n
 			return err
 		}); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(p), err)
 		}
+	}
+	if found != len(patches) {
+		return fmt.Errorf("target patch set: found %d of %d patches across the cache files", found, len(patches))
 	}
 	return nil
 }

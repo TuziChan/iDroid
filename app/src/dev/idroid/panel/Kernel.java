@@ -42,8 +42,9 @@ final class Kernel {
         if (panelAnswers()) return State.RUNNING;
         killAll();  // what is left of a boot that no longer serves the panel
         File home = home(c);
+        final GuestTarget target = GuestTarget.get(c);
         try {
-            GuestTarget.prepare(c, new File(home, "root"));
+            GuestTarget.prepare(c, target, new File(home, "root"));
         } catch (IOException | InterruptedException | RuntimeException e) {
             Log.e(TAG, "cannot prepare the guest target", e);
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -55,11 +56,11 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
-        GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
-        cmd.addAll(Gpu.start(c, home));  // hardware rendering, where the GPU's host starts
+        GuestFiles.install(c, new File(home, "root"));  // speaker, installer, an 8-bit framebuffer
+        cmd.addAll(Gpu.start(c, target, home));
         cmd.addAll(lines(new File(home, "ikernel.args")));
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
-        if (program.isEmpty()) cmd.add(GuestTarget.get(c).bootProgram); else cmd.addAll(program);
+        if (program.isEmpty()) cmd.add(target.bootProgram); else cmd.addAll(program);
         try {
             process = new ProcessBuilder(cmd)
                     .directory(home)

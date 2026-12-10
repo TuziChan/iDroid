@@ -232,6 +232,92 @@ func TestMapFileWritesThrough(t *testing.T) {
 	}
 }
 
+func syntheticCacheAt(t *target, base uint64, words map[uint64][]uint32) []byte {
+	b := make([]byte, 0x400)
+	copy(b, "dyld_v1")
+	uuid, _ := cacheUUID(t.ABI.CacheUUID)
+	copy(b[0x58:], uuid[:])
+	binary.LittleEndian.PutUint32(b[0x10:], 0x20)
+	binary.LittleEndian.PutUint32(b[0x14:], 1)
+	binary.LittleEndian.PutUint64(b[0x20:], base)
+	binary.LittleEndian.PutUint64(b[0x28:], 0x100)
+	binary.LittleEndian.PutUint64(b[0x30:], 0x100)
+	binary.LittleEndian.PutUint32(b[0x38:], 4)
+	for address, instructions := range words {
+		for i, word := range instructions {
+			binary.LittleEndian.PutUint32(b[0x100+address-base+uint64(i)*4:], word)
+		}
+	}
+	return b
+}
+
+func syntheticCache(t *target, words map[uint64][]uint32) []byte {
+	return syntheticCacheAt(t, 0x1000, words)
+}
+
+func TestPatchSetAcrossSubcaches(t *testing.T) {
+	target := testTarget(t)
+	dir := t.TempDir()
+	first := codePatch{addr: 0x1010, expect: []uint32{0x11111111}, words: []uint32{0xaaaaaaaa}}
+	second := codePatch{addr: 0x1810, expect: []uint32{0x22222222}, words: []uint32{0xbbbbbbbb}}
+	if err := os.WriteFile(filepath.Join(dir, target.ABI.CacheBasename),
+		syntheticCache(target, map[uint64][]uint32{first.addr: first.expect}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, target.ABI.CacheBasename+".1"),
+		syntheticCacheAt(target, 0x1800, map[uint64][]uint32{second.addr: second.expect}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchCache(target, dir, []codePatch{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]uint64{target.ABI.CacheBasename: 0x110, target.ABI.CacheBasename + ".1": 0x110} {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		want := first.words[0]
+		if name != target.ABI.CacheBasename {
+			want = second.words[0]
+		}
+		if got := binary.LittleEndian.Uint32(b[at:]); got != want {
+			t.Fatalf("%s patch = %#x, want %#x", name, got, want)
+		}
+	}
+	outside := codePatch{addr: 0x9000, expect: []uint32{1}, words: []uint32{2}}
+	if err := patchCache(target, dir, []codePatch{outside}); err == nil {
+		t.Fatal("a completely missing patch was accepted")
+	}
+}
+
+func TestManifestPathsStayInsideRoot(t *testing.T) {
+	for _, value := range []string{"../outside", "/absolute", `..\\outside`, "a/../b", "C:/outside"} {
+		target := testTarget(t)
+		target.OS.CryptexHostPath = value
+		if err := target.validate(); err == nil {
+			t.Fatalf("unsafe host output path accepted: %q", value)
+		}
+	}
+}
+
+func TestUnmarkedRootChecksFirmwareBeforeClaiming(t *testing.T) {
+	root := t.TempDir()
+	target := testTarget(t)
+	cache := filepath.Join(target.cacheHostDir(root), target.ABI.CacheBasename)
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	header := syntheticCache(target, nil)
+	header[0x58] ^= 1
+	if err := os.WriteFile(cache, header, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureTargetRoot(target, root); err == nil {
+		t.Fatal("wrong firmware in an old root was claimed")
+	}
+	marker := filepath.Join(filepath.Dir(target.profileHostPath(root)), "target.json")
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("failing firmware check wrote a target marker")
+	}
+}
+
 func TestCacheUUID(t *testing.T) {
 	target := testTarget(t)
 	b := make([]byte, 0x100)

@@ -42,7 +42,7 @@ final class Gpu {
      * where there is no host to start (a package built without it, a file `no-gpu` beside
      * the root, a GPU the library does not take): iOS then draws on the CPU.
      */
-    static List<String> start(Context c, File home) {
+    static List<String> start(Context c, GuestTarget target, File home) {
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, "libgpuhost.so");
         if (!host.exists() || new File(home, "no-gpu").exists()) return Collections.emptyList();
@@ -59,7 +59,6 @@ final class Gpu {
             cmd.add(host.getPath());
             List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
             if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-            GuestTarget target = GuestTarget.get(c);
             Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so",
                     "--mode", target.panelWidth + "x" + target.panelHeight, SOCKET);
             ProcessBuilder b = new ProcessBuilder(cmd)

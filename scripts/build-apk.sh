@@ -74,28 +74,25 @@ else
 fi
 # The firmware's preparation on the device (tools/fwprep, Go with cgo for LZFSE): what the
 # app's first-run guide runs after the download (app/src/.../FirmwareInstall.java).
-if command -v go >/dev/null; then
-  scripts/build-fwprep.sh android
-  cp build/android/fwprep "$O/lib/arm64-v8a/libfwprep.so"
-  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a/libfwprep.so
-  # The licenses of what it links, Go's and the modules' (the module cache writes a capital
-  # as "!" and the small letter), for the settings' license page (SettingsActivity).
-  MODS="$(go env GOMODCACHE)"
-  mkdir -p "$O/assets"
-  {
-    echo "== Go $(go env GOVERSION)"; cat "$(go env GOROOT)/LICENSE"; echo
-    go version -m build/android/fwprep | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
-      dir="$MODS/$(echo "$mod" | sed 's/[A-Z]/!&/g' | tr 'A-Z' 'a-z')@$ver"
-      lic="$(ls "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/UNLICENSE* 2>/dev/null | head -1)"
-      echo "== $mod $ver"
-      if [ -n "$lic" ]; then cat "$lic"; else echo "(no license file: https://pkg.go.dev/$mod@$ver)"; fi
-      echo
-    done
-  } > "$O/assets/NOTICES.txt"
-  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/NOTICES.txt
-else
-  echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"
-fi
+command -v go >/dev/null || { echo "build-apk.sh: Go is required for fwprep and every app boot" >&2; exit 1; }
+scripts/build-fwprep.sh android
+cp build/android/fwprep "$O/lib/arm64-v8a/libfwprep.so"
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a/libfwprep.so
+# The licenses of what it links, Go's and the modules' (the module cache writes a capital
+# as "!" and the small letter), for the settings' license page (SettingsActivity).
+MODS="$(go env GOMODCACHE)"
+mkdir -p "$O/assets"
+{
+  echo "== Go $(go env GOVERSION)"; cat "$(go env GOROOT)/LICENSE"; echo
+  go version -m build/android/fwprep | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
+    dir="$MODS/$(echo "$mod" | sed 's/[A-Z]/!&/g' | tr 'A-Z' 'a-z')@$ver"
+    lic="$(ls "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/UNLICENSE* 2>/dev/null | head -1)"
+    echo "== $mod $ver"
+    if [ -n "$lic" ]; then cat "$lic"; else echo "(no license file: https://pkg.go.dev/$mod@$ver)"; fi
+    echo
+  done
+} > "$O/assets/NOTICES.txt"
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/NOTICES.txt
 # The speaker's driver (scripts/build-audio.sh), which the app puts into the root at every boot
 # (app/src/.../GuestFiles.java).
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
