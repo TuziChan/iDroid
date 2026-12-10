@@ -25,6 +25,7 @@ build/host/fwprep registry -target "$IDROID_TARGET_MANIFEST" "$IDROID_DEVICE_TRE
 scripts/install-profile.sh
 adb shell "mkdir -p $D/root/System/Library/Caches/idroid"
 adb push -q build/registry.bin $D/root/System/Library/Caches/idroid/registry.bin >/dev/null
+scripts/install-dns.sh
 scripts/prepare-data.sh >/dev/null
 scripts/install-audio.sh
 scripts/install-installer.sh

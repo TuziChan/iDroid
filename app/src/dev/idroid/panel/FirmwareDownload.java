@@ -34,6 +34,7 @@ final class FirmwareDownload {
     private static final String TAG = "iDroid";
 
     // All firmware values come from the selected GuestTarget.
+
     enum Phase { IDLE, CONNECTING, DOWNLOADING, WAITING, VERIFYING, PAUSED, DONE, FAILED }
 
     /** What the guide and the notification show; written by the download's thread. */

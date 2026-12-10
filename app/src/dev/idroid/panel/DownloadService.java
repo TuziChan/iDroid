@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.graphics.drawable.Icon;
 import android.net.wifi.WifiManager;
 import android.os.Handler;
+import android.net.Uri;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -28,6 +29,12 @@ public final class DownloadService extends Service {
 
     private static FirmwareDownload running;  // main thread; also while the install runs
     private static volatile FirmwareInstall installing;
+    private static volatile boolean localRun;
+    private static volatile boolean cancelled;
+    static boolean localRunning() { return localRun; }
+    static void startLocal(Context c, Uri uri) {
+        c.startForegroundService(new Intent(c, DownloadService.class).setAction(START).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
     private final Handler main = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
@@ -52,6 +59,7 @@ public final class DownloadService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (PAUSE.equals(action)) {
+            if (localRun) { cancelled = true; if (installing != null) installing.stop(); return START_NOT_STICKY; }
             if (installing != null) return START_NOT_STICKY;  // it would start over: it goes on
             if (running != null) running.stop();
             else stopSelf();
@@ -61,25 +69,37 @@ public final class DownloadService extends Service {
         if (running != null) return START_NOT_STICKY;
         final FirmwareDownload d = new FirmwareDownload(this);
         running = d;
+        final Uri local = intent == null ? null : intent.getData();
+        localRun = local != null;
+        cancelled = false;
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iDroid:download");
         wake.acquire();
         wifi = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "iDroid:download");
-        wifi.acquire();
+        if (local == null) wifi.acquire();
         new Thread(() -> {
-            if (!FirmwareDownload.downloaded(this)) d.run();
-            else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
-            if (FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
-                installing = new FirmwareInstall(this);
-                installing.run();
-                installing = null;
+            try {
+                if (local != null) {
+                    installing = new FirmwareInstall(this, local);
+                    if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
+                } else {
+                    if (!FirmwareDownload.downloaded(this)) d.run();
+                    else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
+                    if (FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
+                        installing = new FirmwareInstall(this);
+                        installing.run();
+                    }
+                }
+            } finally {
+                main.post(() -> {
+                    running = null;
+                    installing = null;
+                    localRun = false;
+                    if (wake.isHeld()) wake.release();
+                    if (wifi.isHeld()) wifi.release();
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf();
+                });
             }
-            main.post(() -> {
-                running = null;
-                wake.release();
-                wifi.release();
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
-            });
         }, "firmware download").start();
         main.postDelayed(update, 1000);
         return START_NOT_STICKY;
@@ -130,7 +150,7 @@ public final class DownloadService extends Service {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open);
-        if (!install)
+        if (!install || localRun)
             b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, R.drawable.ic_launcher_monochrome),
                     getString(R.string.firmware_pause), pause).build());

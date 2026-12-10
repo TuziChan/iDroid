@@ -5,7 +5,8 @@
 // step is done, on the device and on a computer alike:
 //
 //	fwprep install -target TARGET.json -firmware DIR -root DIR -ikernel PATH  all of it
-//	fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] DIR     shared cache
+//	             [-local-ipsw[-socket PATH]] [-keep]                        (or a local IPSW)
+//	fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] [-nopauth] DIR  shared cache
 //	fwprep registry -target TARGET.json DEVICETREE OUT.bin                   IOKit registry
 //	fwprep data -target TARGET.json -root DIR -ikernel PATH [-lockscreen]    Data volume
 //	fwprep job -target TARGET.json -root DIR                                 own launchd jobs
@@ -71,7 +72,7 @@ func usage() {
        fwprep ls IMAGE [PATH]
        fwprep extract IMAGE DEST [PATH]
        fwprep decrypt IMAGE.aea OUT
-       fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] DIR
+       fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] [-nopauth] DIR
        fwprep registry -target TARGET.json DEVICETREE OUT.bin
        fwprep data -target TARGET.json -root DIR -ikernel PATH [-lockscreen]
        fwprep timezone -root DIR -zone Asia/Shanghai

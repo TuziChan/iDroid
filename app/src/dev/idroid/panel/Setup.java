@@ -119,7 +119,21 @@ final class Setup {
 
     /** For testing the guide on a device without the room: a file `setup-ignore-space` beside the root. */
     static boolean storageOk(Context c) {
-        return Kernel.hasFirmware(c) || freeStorage(c) >= STORAGE_NEEDED
+        return storageOk(c, STORAGE_NEEDED);
+    }
+
+    /** Room to install from an IPSW on the phone: the same, less the download, which is read in place. */
+    /** Free storage a local-IPSW install needs: STORAGE_NEEDED, less the download it skips. */
+    static long storageNeededLocal(Context c) {
+        return STORAGE_NEEDED - GuestTarget.get(c).total();
+    }
+
+    static boolean storageOkLocal(Context c) {
+        return storageOk(c, storageNeededLocal(c));
+    }
+
+    private static boolean storageOk(Context c, long needed) {
+        return Kernel.hasFirmware(c) || freeStorage(c) >= needed
                 || new File(Kernel.home(c), "setup-ignore-space").exists();
     }
 

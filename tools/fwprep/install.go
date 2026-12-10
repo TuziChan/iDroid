@@ -23,6 +23,8 @@ func install(args []string) error {
 	firmware := fl.String("firmware", "", "directory of the downloaded members")
 	root := fl.String("root", "", "the root to make")
 	ikernel := fl.String("ikernel", "", "ikernel, which runs the firmware's newfs_apfs for the disk")
+	local := fl.Bool("local-ipsw", false, "read a seekable IPSW on stdin or a passed descriptor")
+	socket := fl.String("local-ipsw-socket", "", "private Unix socket for IPSW descriptor")
 	keep := fl.Bool("keep", false, "keep the images afterwards")
 	fl.Parse(args)
 	t, err := targetFromFlag(*targetPath)
@@ -33,13 +35,48 @@ func install(args []string) error {
 		usage()
 	}
 	img := func(role string) string { return filepath.Join(*firmware, filepath.Base(t.member(role))) }
+	open := func(role string) (*image, error) { return openImage(img(role)) }
+	if *local {
+		if err := os.MkdirAll(*firmware, 0700); err != nil {
+			return err
+		}
+		source := os.Stdin
+		if *socket != "" {
+			var err error
+			source, err = receiveFirmwareFD(*socket)
+			if err != nil {
+				return err
+			}
+			defer source.Close()
+		}
+		archive, err := openLocalIPSW(source, t)
+		if err != nil {
+			return err
+		}
+		tree, err := archive.tree()
+		if err != nil {
+			return err
+		}
+		// Keep the tiny device tree separate; large AEA members are never copied.
+		if err := os.WriteFile(img("deviceTree")+".local", tree, 0600); err != nil {
+			return err
+		}
+		defer os.Remove(img("deviceTree") + ".local")
+		open = func(role string) (*image, error) {
+			r, size, err := archive.section(t.member(role))
+			if err != nil {
+				return nil, err
+			}
+			return openImageSource(img(role), r, size)
+		}
+	}
 	if err := os.RemoveAll(*root); err != nil {
 		return err
 	}
 
 	// The System volume, with what restore leaves of the Data volume under private/var.
 	step("system")
-	im, err := openImage(img("system"))
+	im, err := open("system")
 	if err != nil {
 		return err
 	}
@@ -52,7 +89,7 @@ func install(args []string) error {
 
 	// The OS cryptex, where the System volume's System/Cryptexes/OS points.
 	step("cryptex")
-	im, err = openImage(img("cryptex"))
+	im, err = open("cryptex")
 	if err != nil {
 		return err
 	}
@@ -73,7 +110,11 @@ func install(args []string) error {
 	if err := os.MkdirAll(filepath.Dir(reg), 0o755); err != nil {
 		return err
 	}
-	if err := makeRegistry(t, img("deviceTree"), reg); err != nil {
+	treePath := img("deviceTree")
+	if *local {
+		treePath += ".local"
+	}
+	if err := makeRegistry(t, treePath, reg); err != nil {
 		return fmt.Errorf("registry: %w", err)
 	}
 
@@ -96,7 +137,7 @@ func install(args []string) error {
 			return err
 		}
 	}
-	if !*keep {
+	if !*keep && !*local {
 		for _, role := range []string{"system", "cryptex"} {
 			os.Remove(img(role))
 			os.Remove(img(role) + ".key")
