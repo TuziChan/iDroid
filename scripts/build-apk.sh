@@ -55,6 +55,8 @@ mkdir -p "$O/obj"
 "${CC}++" -shared -o "$O/lib/arm64-v8a/libidroidpanel.so" "$O/obj/display.o" "$O/obj/host.o" \
   -landroid -lnativewindow -llog -ldl
 "$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
+# The shared C++ runtime the JNI and GPU libraries link against.
+cp "$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"   "$O/lib/arm64-v8a/"
 jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a
 # Hardware rendering, where it is built (scripts/build-gpu.sh; gpu/README.md): the GPU's
 # host, its library and the library's compile helper, programs named as libraries like
