@@ -62,6 +62,9 @@ jobs:
           rustup toolchain install   # the one its rust-toolchain.toml names
           rustup target add aarch64-linux-android
 
+      - name: Target profiles and wire protocols
+        run: scripts/test-profiles.sh
+
       - name: ikernel
         run: scripts/build.sh
       - name: Speaker driver and IPA installer (iOS)
