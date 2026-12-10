@@ -10,7 +10,7 @@ name: APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, test]
     tags: ['v*']
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml']
   pull_request:
@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   build:
+    if: github.ref_name != 'test' || github.repository == 'TuziChan/iDroid'
     runs-on: xcode-27
     timeout-minutes: 120
     env:
