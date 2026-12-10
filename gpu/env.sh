@@ -29,6 +29,8 @@ else
     export CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang
     export CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang++
     export AR_aarch64_linux_android=$NDK_BIN/llvm-ar
+    export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-}"
+    export CXXFLAGS_aarch64_linux_android="${CXXFLAGS_aarch64_linux_android:-}"
 fi
 
 cc_path() {
