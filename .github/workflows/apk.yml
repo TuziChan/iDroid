@@ -67,7 +67,7 @@ jobs:
           rustup target add aarch64-linux-android
 
       - name: Target profiles and wire protocols
-        run: scripts/test-profiles.sh
+        run: sh scripts/test-profiles.sh
 
       - name: ikernel
         run: scripts/build.sh
