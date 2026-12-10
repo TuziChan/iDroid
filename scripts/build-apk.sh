@@ -10,6 +10,11 @@ cd "$(dirname "$0")/.."
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-36/android.jar"
+D8="$BT/d8"
+APKSIGNER="$BT/apksigner"
+java_path() { command -v cygpath >/dev/null && cygpath -w "$1" || printf '%s\n' "$1"; }
+[ -x "$D8" ] || [ ! -f "$D8.bat" ] || D8="$D8.bat"
+[ -x "$APKSIGNER" ] || [ ! -f "$APKSIGNER.bat" ] || APKSIGNER="$APKSIGNER.bat"
 O=build/apk
 # The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
 # it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
@@ -27,19 +32,30 @@ rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
+mkdir -p "$O/assets/firmware/targets"
+cp firmware/targets/*.json "$O/assets/firmware/targets/"
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/firmware
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
-"$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
-(cd "$O/dex" && zip -q -j ../base.apk classes.dex)
+if command -v cygpath >/dev/null; then
+  find "$O/classes" -name '*.class' -exec cygpath -w {} \; > "$O/classes.args"
+else
+  find "$O/classes" -name '*.class' > "$O/classes.args"
+fi
+"$D8" --lib "$(java_path "$JAR")" --min-api 26 --output "$(java_path "$O/dex")" "@$(java_path "$O/classes.args")"
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O/dex")" classes.dex
 mkdir -p "$O/lib/arm64-v8a"
 cp build/android/ikernel "$O/lib/arm64-v8a/libikernel.so"
 # The display link's two native pieces: the app's library and the relay a host of another user
 # runs as the app's (tools/display-relay.c), a program named as a library so that it is unpacked.
 NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
 CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang"
-"$CC" -O2 -Wall -Wextra -shared -fPIC -o "$O/lib/arm64-v8a/libidroidpanel.so" app/jni/display.c \
+mkdir -p "$O/obj"
+"$CC" -O2 -Wall -Wextra -fPIC -c app/jni/display.c -o "$O/obj/display.o"
+"${CC}++" -O2 -Wall -Wextra -fPIC -c app/jni/host.cpp -o "$O/obj/host.o"
+"${CC}++" -shared -o "$O/lib/arm64-v8a/libidroidpanel.so" "$O/obj/display.o" "$O/obj/host.o" \
   -landroid -lnativewindow -llog -ldl
 "$CC" -O2 -Wall -Wextra -fPIE -pie -o "$O/lib/arm64-v8a/libidroidrelay.so" tools/display-relay.c
-(cd "$O" && zip -q base.apk lib/arm64-v8a/libikernel.so lib/arm64-v8a/libidroidpanel.so lib/arm64-v8a/libidroidrelay.so)
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a
 # Hardware rendering, where it is built (scripts/build-gpu.sh; gpu/README.md): the GPU's
 # host, its library and the library's compile helper, programs named as libraries like
 # ikernel, without their debug information; and iOS's side, the Metal bundle, as assets
@@ -51,8 +67,8 @@ if [ -f build/gpu/host/bin/gpu-host ] && [ -d build/gpu/bundle/reims-graphics.bu
   "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu_compile.so" build/gpu/host/bin/reims-vgpu-compile
   mkdir -p "$O/assets/gpu"
   cp -R build/gpu/bundle/reims-graphics.bundle "$O/assets/gpu/"
-  (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-    lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu)
+  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a \
+    -C "$(java_path "$O")" assets/gpu
 else
   echo "build-apk.sh: no build/gpu: the app will draw on the CPU"
 fi
@@ -61,7 +77,7 @@ fi
 if command -v go >/dev/null; then
   scripts/build-fwprep.sh android
   cp build/android/fwprep "$O/lib/arm64-v8a/libfwprep.so"
-  (cd "$O" && zip -q base.apk lib/arm64-v8a/libfwprep.so)
+  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" lib/arm64-v8a/libfwprep.so
   # The licenses of what it links, Go's and the modules' (the module cache writes a capital
   # as "!" and the small letter), for the settings' license page (SettingsActivity).
   MODS="$(go env GOMODCACHE)"
@@ -76,7 +92,7 @@ if command -v go >/dev/null; then
       echo
     done
   } > "$O/assets/NOTICES.txt"
-  (cd "$O" && zip -q base.apk assets/NOTICES.txt)
+  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/NOTICES.txt
 else
   echo "build-apk.sh: no Go: the app cannot prepare a downloaded firmware"
 fi
@@ -85,7 +101,7 @@ fi
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
   mkdir -p "$O/assets/audio"
   cp -R build/guest-audio/iDroidAudio.driver "$O/assets/audio/"
-  (cd "$O" && zip -q -r base.apk assets/audio)
+  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/audio
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
@@ -94,18 +110,20 @@ fi
 if [ -f build/guest-installer/idroid-installd ]; then
   mkdir -p "$O/assets/installer"
   cp build/guest-installer/idroid-installd "$O/assets/installer/"
-  (cd "$O" && zip -q -r base.apk assets/installer)
+  jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/installer
 else
   echo "build-apk.sh: no build/guest-installer: IPA files cannot be installed"
 fi
 # The app's own license, for the settings' license page.
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
-(cd "$O" && zip -q base.apk assets/LICENSE)
+jar uf "$(java_path "$O/base.apk")" -C "$(java_path "$O")" assets/LICENSE
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
+[ -f "$O/aligned.apk" ]
 # One signing key for every build, so a new build installs over the last one.
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
   -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
+"$APKSIGNER" sign --ks "$(java_path "$KS")" --ks-pass pass:android --key-pass pass:android \
+  --out "$(java_path "$O/idroid.apk")" "$(java_path "$O/aligned.apk")"
 ls -l "$O/idroid.apk"
 echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"

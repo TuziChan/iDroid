@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 )
 
 // The shared cache, prepared for a host that maps it itself. ikernel maps the cache at its
@@ -50,19 +50,9 @@ type codePatch struct {
 
 func branch(from, to uint64) uint32 { return 0x14000000 | uint32(((to-from)>>2)&0x3FFFFFF) }
 
-// Code patches, by unslid address (a patch already made is left; expect, where given, is
-// what must be there otherwise). New ones go here; `fwprep cache -patch-only` adds them to
-// a prepared cache.
-var codePatches = []codePatch{
-	// QuartzCore: no Metal device exists, so the window server composites in software.
-	// CA::WindowServer::AccelServer::renderer() becomes a jump to Server::sw_renderer()
-	// (the CPU renderer every server carries); render_update/render_surface take whatever
-	// renderer() returns. (Where the GPU's host runs, ikernel undoes this at load:
-	// kernel/loader.cpp.)
-	{0x184301BB4, []uint32{0xD503237F}, []uint32{branch(0x184301BB4, 0x1846713D8)}},
-	// CAMetalContextCreate() waits 30 s for an IOAcceleratorES service: return NULL at once.
-	{0x1846BA540, nil, []uint32{0xD2800000, 0xD65F03C0}},
-}
+// Target-specific code patches come from the firmware manifest. A patch records both its
+// original and restored instructions, so GPU mode and fwprep never maintain separate address
+// tables. Generic instruction rewrites remain here; private addresses do not.
 
 var le = binary.LittleEndian
 
@@ -303,19 +293,55 @@ func installName(b []byte, cmds [][3]uint64) string {
 	return ""
 }
 
-func applyCodePatches(b []byte) (int, error) {
+func checkCacheUUID(t *target, b []byte) error {
+	if len(b) < 0x68 || !strings.HasPrefix(string(b[:7]), "dyld_v1") {
+		return fmt.Errorf("not a dyld shared cache")
+	}
+	want, err := cacheUUID(t.ABI.CacheUUID)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(b[0x58:0x68], want[:]) {
+		return fmt.Errorf("cache UUID %x does not match target %s (%s)", b[0x58:0x68], t.ID, t.ABI.CacheUUID)
+	}
+	return nil
+}
+
+func checkCacheUUIDFile(t *target, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	header := make([]byte, 0x200)
+	if _, err := io.ReadFull(f, header); err != nil {
+		return err
+	}
+	return checkCacheUUID(t, header)
+}
+
+func applyCodePatches(b []byte, patches []codePatch) (int, error) {
 	done := 0
-	for _, p := range codePatches {
+	for _, p := range patches {
+		mapped := false
 		for _, m := range plainMappings(b) {
 			if p.addr < m.addr || p.addr >= m.addr+m.size {
 				continue
 			}
+			mapped = true
 			off := m.foff + p.addr - m.addr
+			bytesNeeded := uint64(len(p.words)) * 4
+			if p.addr+bytesNeeded > m.addr+m.size || off+bytesNeeded > uint64(len(b)) {
+				return done, fmt.Errorf("patch at %#x extends beyond its mapping", p.addr)
+			}
 			same := true
 			for i, w := range p.words {
 				same = same && le.Uint32(b[off+uint64(i)*4:]) == w
 			}
 			if !same {
+				if len(p.expect) != len(p.words) {
+					return done, fmt.Errorf("patch at %#x has no complete original-instruction guard", p.addr)
+				}
 				for i, w := range p.expect {
 					if have := le.Uint32(b[off+uint64(i)*4:]); have != w {
 						return done, fmt.Errorf("patch at %#x: found %#x, not %#x", p.addr, have, w)
@@ -327,6 +353,9 @@ func applyCodePatches(b []byte) (int, error) {
 			}
 			done++
 			break
+		}
+		if mapped {
+			continue
 		}
 	}
 	return done, nil
@@ -363,10 +392,22 @@ func hostHWCap(bit uint64) bool {
 	return true
 }
 
+func manifestPatches(t *target) []codePatch {
+	patches := make([]codePatch, 0, len(t.ABI.Patches))
+	for _, p := range t.ABI.Patches {
+		patches = append(patches, codePatch{addr: p.Address, expect: p.Expect, words: p.Words})
+	}
+	return patches
+}
+
 // prepareCache prepares the cache files in dir in place and deletes what the device has no
 // use for (the symbols, the atlas).
-func prepareCache(dir string, o Options, progress func(done, total int)) error {
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+func prepareCache(t *target, dir string, o Options, progress func(done, total int)) error {
+	if err := checkCacheUUIDFile(t, filepath.Join(dir, t.ABI.CacheBasename)); err != nil {
+		return fmt.Errorf("target firmware check: %w", err)
+	}
+	patchSet := manifestPatches(t)
+	all, err := filepath.Glob(filepath.Join(dir, t.ABI.CacheBasename+"*"))
 	if err != nil {
 		return err
 	}
@@ -393,7 +434,7 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 		go func() {
 			defer wg.Done()
 			for p := range next {
-				err := prepareCacheFile(p, o)
+				err := prepareCacheFile(t, p, patchSet, o)
 				mu.Lock()
 				if err != nil && failure == nil {
 					failure = fmt.Errorf("%s: %w", filepath.Base(p), err)
@@ -414,8 +455,14 @@ func prepareCache(dir string, o Options, progress func(done, total int)) error {
 	return failure
 }
 
-func prepareCacheFile(path string, o Options) error {
+func prepareCacheFile(t *target, path string, patches []codePatch, o Options) error {
+	main := filepath.Base(path) == t.ABI.CacheBasename
 	return mapFile(path, func(b []byte) error {
+		if main {
+			if err := checkCacheUUID(t, b); err != nil {
+				return err
+			}
+		}
 		if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
 			return nil
 		}
@@ -433,45 +480,35 @@ func prepareCacheFile(path string, o Options) error {
 				rewriteCode(b, m, o)
 			}
 		}
-		_, err := applyCodePatches(b)
+		n, err := applyCodePatches(b, patches)
+		if main && len(patches) > 0 && n != len(patches) && err == nil {
+			return fmt.Errorf("main cache applied %d of %d target patches", n, len(patches))
+		}
 		return err
 	})
 }
 
-// mapFile gives fn the file, mapped shared and writable: what fn changes is the file's.
-func mapFile(path string, fn func(b []byte) error) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() < 0x200 {
-		return err
-	}
-	b, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
-	if err != nil {
-		return err
-	}
-	defer syscall.Munmap(b)
-	return fn(b)
-}
+// mapFile gives fn a writable mapping of the file. Its platform implementations keep
+// changes shared with the file on Android/Linux and Windows alike.
 
 // patchCache makes the code patches alone, in a prepared cache: for a patch added since.
-func patchCache(dir string) error {
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+func patchCache(t *target, dir string, patches []codePatch) error {
+	if err := checkCacheUUIDFile(t, filepath.Join(dir, t.ABI.CacheBasename)); err != nil {
+		return err
+	}
+	all, err := filepath.Glob(filepath.Join(dir, t.ABI.CacheBasename+"*"))
 	if err != nil {
 		return err
 	}
 	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+		if !isCacheDataFile(t.ABI.CacheBasename, filepath.Base(p)) {
 			continue
 		}
 		if err := mapFile(p, func(b []byte) error {
 			if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
 				return nil
 			}
-			_, err := applyCodePatches(b)
+			_, err := applyCodePatches(b, patches)
 			return err
 		}); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(p), err)
@@ -484,21 +521,24 @@ func patchCache(dir string) error {
 // system has them (APFS: only the blocks the preparation changes take space), for
 // prepareCache to prepare: the main file and its subcaches, not the symbols, the atlas or
 // what other tools leave beside them (ipsw's .a2s).
-var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
+func isCacheDataFile(basename, name string) bool {
+	matched, err := regexp.MatchString(`^`+regexp.QuoteMeta(basename)+`(\.[0-9]+(\.dyld[a-z]+)?)?$`, name)
+	return err == nil && matched
+}
 
-func cloneCache(src, dir string) error {
-	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+func cloneCache(t *target, src, dir string) error {
+	all, err := filepath.Glob(filepath.Join(src, t.ABI.CacheBasename+"*"))
 	if err != nil {
 		return err
 	}
 	if len(all) == 0 {
-		return fmt.Errorf("no dyld_shared_cache_arm64e* in %s", src)
+		return fmt.Errorf("no %s* in %s", t.ABI.CacheBasename, src)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	for _, p := range all {
-		if !cacheFileName.MatchString(filepath.Base(p)) {
+		if !isCacheDataFile(t.ABI.CacheBasename, filepath.Base(p)) {
 			continue
 		}
 		to := filepath.Join(dir, filepath.Base(p))
@@ -515,22 +555,27 @@ func cloneCache(src, dir string) error {
 
 func cacheCmd(args []string) error {
 	fl := flag.NewFlagSet("cache", flag.ExitOnError)
+	targetPath := targetFlag(fl)
 	from := fl.String("from", "", "the firmware's cache directory, copied into DIR first (DIR is otherwise prepared in place)")
 	patchOnly := fl.Bool("patch-only", false, "only the code patches, in a prepared DIR")
 	o := HostOptions()
 	fl.BoolVar(&o.Ldar, "ldar", o.Ldar, "rewrite LDAPR to LDAR, for a device without RCpc (the default on such a device)")
 	fl.Parse(args)
+	t, err := targetFromFlag(*targetPath)
+	if err != nil {
+		return err
+	}
 	if fl.NArg() != 1 || (*from != "" && *patchOnly) {
 		usage()
 	}
 	dir := fl.Arg(0)
 	if *patchOnly {
-		return patchCache(dir)
+		return patchCache(t, dir, manifestPatches(t))
 	}
 	if *from != "" {
-		if err := cloneCache(*from, dir); err != nil {
+		if err := cloneCache(t, *from, dir); err != nil {
 			return err
 		}
 	}
-	return prepareCache(dir, o, func(done, total int) { fmt.Printf("progress %d %d\n", done, total) })
+	return prepareCache(t, dir, o, func(done, total int) { fmt.Printf("progress %d %d\n", done, total) })
 }

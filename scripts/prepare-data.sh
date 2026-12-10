@@ -11,7 +11,9 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/device.sh
+. scripts/target.sh
 scripts/build-fwprep.sh android
 dsh "mkdir -p $DEV"
 dput build/android/fwprep $DEV/fwprep
-dsh "$DEV/fwprep data -root $D/root -ikernel $IK ${IDROID_LOCKSCREEN:+-lockscreen}"
+dput "$IDROID_TARGET_MANIFEST" $DEV/target.json
+dsh "$DEV/fwprep data -target $DEV/target.json -root $D/root -ikernel $IK ${IDROID_LOCKSCREEN:+-lockscreen}"

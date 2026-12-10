@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "id": "ios27-24b156-iphone14,7",
+  "os": {
+    "personality": "ios27-arm64e",
+    "version": "27.2.1",
+    "build": "24B156",
+    "darwinRelease": "27.2.0",
+    "darwinVersion": "Darwin Kernel Version 27.2.0: Tue Oct 13 21:26:30 PDT 2026; root:xnu-13432.42.3~28/RELEASE_ARM64_T8110",
+    "hostname": "iPhone",
+    "releaseType": "User",
+    "bootProgram": "/sbin/launchd",
+    "dyldPath": "/usr/lib/dyld",
+    "cryptexRoot": "/System/Cryptexes/OS",
+    "cryptexHostPath": "private/preboot/Cryptexes/OS",
+    "launchdJobCache": "System/Library/xpc/launchd.plist"
+  },
+  "device": {
+    "product": "iPhone14,7",
+    "name": "iPhone 14",
+    "board": "D27AP",
+    "targetType": "D27",
+    "jetsamProductType": "D27",
+    "platformClass": "AppleARMPE",
+    "displayNode": "disp0",
+    "serialNumber": "F2LXJ0NN0D27",
+    "mlbSerialNumber": "C07D27000000000AB",
+    "regionInfo": "CH/A",
+    "modelNumber": "MPUX3",
+    "regulatoryModelNumber": "A2649",
+    "platformUuid": "6B0E3C9A-1D27-4F2A-9C11-D27A00000001",
+    "chipId": 33040,
+    "boardId": 14,
+    "cpuType": 16777228,
+    "cpuSubtype": 2,
+    "cpuFamily": 3660830781,
+    "cpuSubfamily": 2,
+    "pageSize": 16384,
+    "cacheLineSize": 128,
+    "l1InstructionCache": 131072,
+    "l1DataCache": 65536,
+    "l2Cache": 4194304,
+    "panel": {
+      "width": 1170,
+      "height": 2532,
+      "ppi": 460,
+      "scale": 3
+    }
+  },
+  "abi": {
+    "architecture": "arm64e",
+    "cacheBasename": "dyld_shared_cache_arm64e",
+    "dyldHeaderVersion": 1378,
+    "dynamicRegionVersion": 3,
+    "osRevision": 199506,
+    "kernelUuid": "2E2AB47B-9C29-3D5B-9F11-2F6E6C2C1A27",
+    "bootSessionUuid": "6F1B2B7C-34A4-4E0C-9B0A-1D4D8E2A9C10",
+    "cachePatchSet": "quartzcore-ios27-24b156-v1",
+    "ioKitLayout": "ios27-iphone-v1",
+    "cacheUuid": "2031CC2C-A338-374F-AC86-D04D7E4B2B5C",
+    "patches": [
+      {
+        "name": "quartzcore-software-renderer",
+        "gpuRestore": true,
+        "address": 6512712628,
+        "expect": [3573752703],
+        "words": [336444937],
+        "restore": [3573752703]
+      },
+      {
+        "name": "cametalcontext-no-accelerator",
+        "gpuRestore": true,
+        "address": 6516614464,
+        "expect": [3573752703, 2847821812],
+        "words": [3531603968, 3596551104],
+        "restore": [3573752703, 2847821812]
+      }
+    ],
+    "apfsVolumeRoles": [1, 64, 16, 8, 192, 256, 320]
+  },
+  "capabilities": {
+    "wifi": false,
+    "cellular": false,
+    "sep": false,
+    "extendedApfs": false,
+    "xart": false,
+    "touchscreen": true,
+    "buttons": true,
+    "speaker": true
+  },
+  "archive": {
+    "url": "https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw",
+    "size": 11435790353,
+    "members": [
+      {
+        "role": "deviceTree",
+        "path": "Firmware/all_flash/DeviceTree.d27ap.im4p",
+        "compressedSize": 51588
+      },
+      {
+        "role": "cryptex",
+        "path": "141-09773-235.dmg.aea",
+        "compressedSize": 2415919104
+      },
+      {
+        "role": "system",
+        "path": "141-10327-223.dmg.aea",
+        "compressedSize": 8388608000
+      }
+    ]
+  },
+  "development": {
+    "deviceTree": "work/fw/dt/d27ap.dtree",
+    "cacheDirectory": "work/fw/24B156-iPhone14,7/24B156__iPhone14,7"
+  },
+  "installWeights": {
+    "system": 14487942246,
+    "cryptex": 7641786443,
+    "cache": 1500000000,
+    "registry": 10000000,
+    "data": 300000000
+  }
+}

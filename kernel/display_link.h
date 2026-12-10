@@ -29,8 +29,12 @@
 #include <stdint.h>
 
 #define IDROID_DISPLAY_LINK_NAME "idroid-display"
+#define IDROID_DISPLAY_ABI_VERSION 1
+#define IDROID_DISPLAY_FEATURE_FENCES (1u << 0)
+#define IDROID_DISPLAY_FEATURE_RELEASE (1u << 1)
 
 enum {
+  kDisplayHello = 0x4c484449,     // 'IDHL'
   kDisplayBuffer = 0x46424449,    // 'IDBF'
   kDisplayFrame = 0x52464449,     // 'IDFR'
   kDisplayReleased = 0x4c524449,  // 'IDRL'
@@ -39,5 +43,16 @@ enum {
 
 struct DisplayPacket {
   uint32_t magic;
+  uint16_t abi_version;
+  uint16_t header_size;
+  uint32_t flags;
   uint32_t a, b, c, d;  // as the message's kind says, in its order
 };
+
+static inline int idroid_display_compatible(const struct DisplayPacket* p) {
+  return p->abi_version == IDROID_DISPLAY_ABI_VERSION &&
+         p->header_size == sizeof(struct DisplayPacket);
+}
+
+#define IDROID_DISPLAY_PACKET(kind, flags_, a_, b_, c_, d_) \
+  { (kind), IDROID_DISPLAY_ABI_VERSION, sizeof(struct DisplayPacket), (flags_), (a_), (b_), (c_), (d_) }

@@ -13,6 +13,9 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtt
 add_executable(ikernel
   kernel/main.cpp
   kernel/log.cpp
+  kernel/guest_profile.cpp
+  kernel/guest_profile_wire.cpp
+  kernel/host_backend.cpp
   kernel/darwin.cpp
   kernel/vm.cpp
   kernel/loader.cpp

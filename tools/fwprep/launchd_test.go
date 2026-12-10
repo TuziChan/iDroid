@@ -12,6 +12,7 @@ import (
 )
 
 func TestEnsureOwnJobs(t *testing.T) {
+	target := testTarget(t)
 	root := t.TempDir()
 	xpc := filepath.Join(root, "System/Library/xpc")
 	if err := os.MkdirAll(xpc, 0o755); err != nil {
@@ -23,7 +24,7 @@ func TestEnsureOwnJobs(t *testing.T) {
 		"/System/Library/LaunchDaemons/com.apple.lsd.plist": firmware}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensureOwnJobs(root); err != nil {
+	if err := ensureOwnJobs(target, root); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(cache)
@@ -48,7 +49,7 @@ func TestEnsureOwnJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.Stat(cache)
-	if err := ensureOwnJobs(root); err != nil {
+	if err := ensureOwnJobs(target, root); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.Stat(cache)
@@ -58,7 +59,7 @@ func TestEnsureOwnJobs(t *testing.T) {
 }
 
 func TestEnsureOwnJobsNoCache(t *testing.T) {
-	if err := ensureOwnJobs(t.TempDir()); err != nil {
+	if err := ensureOwnJobs(testTarget(t), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 }

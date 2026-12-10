@@ -20,6 +20,7 @@
 
 #include "commpage.h"
 #include "darwin.h"
+#include "guest_profile.h"
 #include "ipc.h"
 #include "kevent.h"
 #include "loader.h"
@@ -242,7 +243,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   ILOG(kLoad, "exec %s: fd0 %s", path_buf, fcntl(0, F_GETFD) >= 0 ? "open" : "closed");
   iosurface::reset();
   gpu::reset();
-  loader::reset_and_map_shared_cache("/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld");
+  loader::reset_and_map_shared_cache(profile::str(profile::kCryptexCachePath));
   commpage::install();
   loader::Image exe;
   if (int e = loader::map_executable(path_buf, &exe)) {
@@ -277,7 +278,7 @@ void exec_image(const char* path_in, const char* const* argv_in, const char* con
   uint64_t lo, hi;
   uint64_t sp = loader::build_stack(exe, path_buf, argc, argv, envp, &lo, &hi, th->thread_port);
   loader::Image dyld;
-  if (int e = loader::map_dylinker("/usr/lib/dyld", &dyld)) fatal("cannot load dyld: errno %d", e);
+  if (int e = loader::map_dylinker(profile::str(profile::kDyldPath), &dyld)) fatal("cannot load dyld: errno %d", e);
 
   // posix_spawn with START_SUSPENDED: hold until task_resume/pid_resume.
   while (true) {

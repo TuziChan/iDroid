@@ -153,7 +153,7 @@ func TestPruneLaunchdCache(t *testing.T) {
 
 	root := t.TempDir()
 	// Missing launchd.plist is a clean no-op.
-	if err := pruneLaunchdCache(root); err != nil {
+	if err := pruneLaunchdCache(testTarget(t), root); err != nil {
 		t.Fatalf("pruneLaunchdCache (missing): %v", err)
 	}
 
@@ -199,7 +199,7 @@ func TestPruneLaunchdCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := pruneLaunchdCache(root); err != nil {
+	if err := pruneLaunchdCache(testTarget(t), root); err != nil {
 		t.Fatalf("pruneLaunchdCache: %v", err)
 	}
 	// Original backup preserved byte-for-byte.
@@ -254,11 +254,11 @@ func TestPruneLaunchdCache(t *testing.T) {
 	}
 
 	// Second call with matching stamp is a clean no-op; removing stamp re-prunes from .orig.
-	if err := pruneLaunchdCache(root); err != nil {
+	if err := pruneLaunchdCache(testTarget(t), root); err != nil {
 		t.Fatalf("second pruneLaunchdCache: %v", err)
 	}
 	os.Remove(filepath.Join(xpcDir, ".launchd.pruned"))
-	if err := pruneLaunchdCache(root); err != nil {
+	if err := pruneLaunchdCache(testTarget(t), root); err != nil {
 		t.Fatalf("re-prune from .orig: %v", err)
 	}
 }

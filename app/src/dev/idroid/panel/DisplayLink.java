@@ -14,6 +14,8 @@ final class DisplayLink {
     /** Whether this device has it. */
     static final boolean LOADED = load();
 
+    static void loadNative() { System.loadLibrary("idroidpanel"); }
+
     private static boolean load() {
         try {
             System.loadLibrary("idroidpanel");

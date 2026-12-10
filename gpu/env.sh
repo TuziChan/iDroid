@@ -14,10 +14,26 @@ GPU_OUT=$REPO/build/gpu
 GPU_DEV=/data/local/tmp/idroid-gpu
 NDK=${ANDROID_NDK:-$HOME/dev/env/android-sdk/ndk/29.0.14206865}
 NDK_BIN=$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android33-clang
-export CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang
-export CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang++
-export AR_aarch64_linux_android=$NDK_BIN/llvm-ar
+if [ -f "$NDK_BIN/clang.exe" ]; then
+    # Windows NDK wrapper names without .exe are shell scripts, which rustc cannot exec.
+    # Use the real binaries and pass the Android target explicitly to every compiler.
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/clang.exe
+    export CC_aarch64_linux_android=$NDK_BIN/clang.exe
+    export CXX_aarch64_linux_android=$NDK_BIN/clang++.exe
+    export AR_aarch64_linux_android=$NDK_BIN/llvm-ar.exe
+    export CFLAGS_aarch64_linux_android="--target=aarch64-linux-android33 ${CFLAGS_aarch64_linux_android:-}"
+    export CXXFLAGS_aarch64_linux_android="--target=aarch64-linux-android33 ${CXXFLAGS_aarch64_linux_android:-}"
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=--target=aarch64-linux-android33 ${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:-}"
+else
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_BIN/aarch64-linux-android33-clang
+    export CC_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang
+    export CXX_aarch64_linux_android=$NDK_BIN/aarch64-linux-android33-clang++
+    export AR_aarch64_linux_android=$NDK_BIN/llvm-ar
+fi
+
+cc_path() {
+    command -v cygpath >/dev/null && cygpath -w "$1" || printf '%s\n' "$1"
+}
 
 # gpu_target: where iOS lives on the device, as scripts/device.sh has it: IDROID_TARGET=shell
 # (/data/local/tmp/idroid, adb's shell user; the default) or app (the app's data directory,

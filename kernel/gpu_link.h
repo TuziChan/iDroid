@@ -15,6 +15,10 @@
 namespace idroid::gpulink {
 
 inline constexpr uint32_t kMagic = 0x4b4c4749;  // "IGLK"
+inline constexpr uint16_t kAbiVersion = 1;
+inline constexpr uint64_t kFeatureSurfaceRam = 1ull << 0;
+inline constexpr uint64_t kFeatureSharedEvents = 1ull << 1;
+inline constexpr uint64_t kFeatureZeroCopyPresent = 1ull << 2;
 inline constexpr uint32_t kScalars = 16;
 inline constexpr uint32_t kStructMax = 64 * 1024;
 
@@ -86,6 +90,8 @@ struct Request {
   uint32_t op;
   uint64_t client;
   uint64_t key;
+  uint32_t abi_version;
+  uint32_t header_size;
   uint32_t selector;
   uint32_t scalars_in;
   uint32_t scalars_out;     // how many the caller asks for
@@ -98,14 +104,26 @@ struct Reply {
   int32_t result;  // an IOReturn
   uint32_t scalars_out;
   uint32_t struct_out_size;  // the bytes after this
+  uint16_t abi_version;
+  uint16_t header_size;
   uint32_t reserved;
   uint64_t client;
   uint64_t key;
+  uint64_t features;
   // A block of the region the client now holds, to map at its window's base + the offset;
   // a size of 0 is none.
   uint64_t map_offset;
   uint64_t map_size;
   uint64_t out[kScalars];
 };
+
+inline bool compatible(const Request& request) {
+  return request.magic == kMagic && request.abi_version == kAbiVersion &&
+         request.header_size == sizeof(Request);
+}
+
+inline bool compatible(const Reply& reply) {
+  return reply.abi_version == kAbiVersion && reply.header_size == sizeof(Reply);
+}
 
 }  // namespace idroid::gpulink

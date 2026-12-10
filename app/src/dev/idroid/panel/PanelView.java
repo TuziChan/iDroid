@@ -39,8 +39,7 @@ import java.nio.ByteBuffer;
  * keeps moving) the Home Screen is there.
  */
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
-    /** The panel's shape until the first frame says otherwise (iPhone14,7). */
-    private static final float DEFAULT_ASPECT = 1170f / 2532f;
+    private final float defaultAspect;
     private static final int MAX_FINGERS = 5;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
     /** How wide the robot is, of the panel. */
@@ -85,6 +84,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PanelView(Context context) {
         super(context);
+        defaultAspect = GuestTarget.panelAspect(context);
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -132,7 +132,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** The panel's rectangle: as large as fits, in the middle. */
     private void layoutScreen(int width, int height) {
-        float aspect = DEFAULT_ASPECT;
+        float aspect = defaultAspect;
         synchronized (lock) {
             if (frame != null) aspect = (float) frame.getWidth() / frame.getHeight();
         }

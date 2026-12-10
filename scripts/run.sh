@@ -15,11 +15,17 @@
 set -e
 cd "$(dirname "$0")/.."
 . scripts/device.sh
+. scripts/target.sh
 if [ "${IDROID_TARGET:-shell}" = app ]; then
   dsh "[ -e $D/root/sbin/launchd ]" || { echo "the app has no firmware on $ANDROID_SERIAL (scripts/demo.sh)" >&2; exit 1; }
   dstop $DEV/ikernel  # what an earlier run left running
   dsh "mkdir -p $DEV/run $D/root/usr/local/bin"
   dput build/android/ikernel $DEV/ikernel
+  if dsystem; then
+    IDROID_PROFILE_READONLY=1 scripts/install-profile.sh
+  else
+    scripts/install-profile.sh
+  fi
   (cd build/guest && COPYFILE_DISABLE=1 tar cf - --exclude '*.dSYM' .) | adb exec-in $AS tar xf - -C $D/root/usr/local/bin
   adb shell "$AS $DEV/ikernel --root $D/root --scratch $DEV/run --panel-port 0 $*"
   exit

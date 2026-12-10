@@ -19,6 +19,7 @@ cd "$(dirname "$0")/.."
 IDROID_TARGET=app
 export IDROID_TARGET
 . scripts/device.sh
+. scripts/target.sh
 dkill  # also a system started from the shell (scripts/run.sh): it would hold the panel's port
 [ "$1" = stop ] && exit 0
 adb install -r build/apk/idroid.apk >/dev/null
@@ -45,9 +46,12 @@ if ! dsh "[ -e $D/root/private/var/.data-volume ]"; then
   dsh "touch $D/root/private/var/.data-volume"
 fi
 scripts/build-fwprep.sh host
-build/host/fwprep registry work/fw/dt/d27ap.dtree build/registry.bin
+[ -n "${IDROID_DEVICE_TREE:-}" ] && [ -f "$IDROID_DEVICE_TREE" ] || {
+  echo "set IDROID_DEVICE_TREE to the DeviceTree matching $IDROID_TARGET_MANIFEST" >&2; exit 1; }
+build/host/fwprep registry -target "$IDROID_TARGET_MANIFEST" "$IDROID_DEVICE_TREE" build/registry.bin
 dsh "mkdir -p $D/root/System/Library/Caches/idroid"
 dpush build/registry.bin $D/root/System/Library/Caches/idroid/registry.bin
+scripts/install-profile.sh
 scripts/prepare-data.sh >/dev/null
 scripts/install-audio.sh
 # What the app's first-run guide would have the user do is done (the limit above, the

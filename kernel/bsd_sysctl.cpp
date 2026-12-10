@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// sysctl: the values an iPhone 14 (iPhone14,7, D27AP, A15) on iOS 27.2.1 (24B156) reports,
-// with host counts for CPUs and memory.
+// sysctl: the selected virtual device's firmware identity, with the host's CPU and memory
+// counts. Target-specific constants live in firmware/targets/*.json, not in this table.
 #include <sys/sysinfo.h>
 #include <unistd.h>
 
@@ -9,6 +9,7 @@
 #include <ctime>
 
 #include "darwin.h"
+#include "guest_profile.h"
 #include "log.h"
 #include "trap.h"
 
@@ -43,6 +44,7 @@ int64_t memsize() {
 }
 
 Value str(const char* s) { return {T::kStr, s}; }
+Value pstr(profile::String which) { return str(profile::str(which)); }
 Value i32(int64_t v) { return {T::kI32, nullptr, v}; }
 Value i64(int64_t v) { return {T::kI64, nullptr, v}; }
 
@@ -52,32 +54,32 @@ const timeval32x kZeroTimeval{};
 
 const Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
-    {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
-    {"kern.osrevision", {1, 3}, [] { return i32(199506); }},
-    {"kern.version", {1, 4}, [] { return str("Darwin Kernel Version 27.2.0: Tue Oct 13 21:26:30 PDT 2026; root:xnu-13432.42.3~28/RELEASE_ARM64_T8110"); }},
+    {"kern.osrelease", {1, 2}, [] { return pstr(profile::kDarwinRelease); }},
+    {"kern.osrevision", {1, 3}, [] { return i32(profile::g->os_revision); }},
+    {"kern.version", {1, 4}, [] { return pstr(profile::kDarwinVersion); }},
     {"kern.maxvnodes", {1, 5}, [] { return i32(150000); }},
     {"kern.maxproc", {1, 6}, [] { return i32(2000); }},
     {"kern.maxfiles", {1, 7}, [] { return i32(150000); }},
     {"kern.argmax", {1, 8}, [] { return i32(1048576); }},
     {"kern.securelevel", {1, 9}, [] { return i32(0); }},
-    {"kern.hostname", {1, 10}, [] { return str("iPhone"); }},
+    {"kern.hostname", {1, 10}, [] { return pstr(profile::kHostname); }},
     {"kern.boottime", {1, 21}, [] { return Value{T::kOpaque, nullptr, 0, &g_boottime, 16}; }},
     {"kern.waketime", {0}, [] { return Value{T::kOpaque, nullptr, 0, &kZeroTimeval, 16}; }},
     {"kern.maxfilesperproc", {1, 29}, [] { return i32(10240); }},
     {"kern.maxprocperuid", {1, 30}, [] { return i32(1000); }},
     {"kern.usrstack64", {1, 59}, [] { return i64(0x170000000); }},
-    {"kern.osversion", {1, 65}, [] { return str("24B156"); }},
-    {"kern.osproductversion", {0}, [] { return str("27.2.1"); }},
-    {"kern.osproductversioncompat", {0}, [] { return str("27.2.1"); }},
-    {"kern.osreleasetype", {0}, [] { return str("User"); }},
+    {"kern.osversion", {1, 65}, [] { return pstr(profile::kOsBuild); }},
+    {"kern.osproductversion", {0}, [] { return pstr(profile::kOsVersion); }},
+    {"kern.osproductversioncompat", {0}, [] { return pstr(profile::kOsVersion); }},
+    {"kern.osreleasetype", {0}, [] { return pstr(profile::kReleaseType); }},
     {"kern.secure_kernel", {0}, [] { return i32(1); }},
     {"kern.hv_vmm_present", {0}, [] { return i32(0); }},
     {"kern.willshutdown", {0}, [] { return i32(0); }},
     {"kern.development", {0}, [] { return i32(0); }},
     {"kern.num_tasks", {0}, [] { return i32(4096); }},
     {"kern.num_threads", {0}, [] { return i32(20480); }},
-    {"kern.uuid", {0}, [] { return str("2E2AB47B-9C29-3D5B-9F11-2F6E6C2C1A27"); }},
-    {"kern.bootsessionuuid", {0}, [] { return str("6F1B2B7C-34A4-4E0C-9B0A-1D4D8E2A9C10"); }},
+    {"kern.uuid", {0}, [] { return pstr(profile::kKernelUuid); }},
+    {"kern.bootsessionuuid", {0}, [] { return pstr(profile::kBootSessionUuid); }},
     {"kern.osvariant_status", {0}, [] { return i64(0); }},
     {"kern.dyld_system_flags", {0}, [] { return i64(0); }},
     {"kern.monotonicclock", {0}, [] { return i32(1); }},
@@ -97,8 +99,8 @@ const Entry kEntries[] = {
     {"kern.osbuildconfig", {0}, [] { return str("user"); }},
     {"kern.dyld_flags", {0}, [] { return i64(0); }},
     {"hw.osenvironment", {0}, [] { return str(""); }},
-    {"hw.target", {0}, [] { return str("D27AP"); }},
-    {"hw.jetsam_properties_product_type", {0}, [] { return str("D27"); }},
+    {"hw.target", {0}, [] { return pstr(profile::kBoard); }},
+    {"hw.jetsam_properties_product_type", {0}, [] { return pstr(profile::kJetsamProductType); }},
     {"hw.ephemeral_storage", {0}, [] { return i32(0); }},
     {"hw.features.allows_security_research", {0}, [] { return i32(0); }},
     {"security.mac.lockdown_mode_state", {0}, [] { return i32(0); }},
@@ -107,13 +109,13 @@ const Entry kEntries[] = {
     {"vm.ecc.enabled", {0}, [] { return i32(0); }},
     {"kern.bootobjectspath", {0}, [] { return str(""); }},
     {"kern.memorystatus_level", {0}, [] { return i32(80); }},
-    {"hw.machine", {6, 1}, [] { return str("iPhone14,7"); }},
-    {"hw.model", {6, 2}, [] { return str("D27AP"); }},
+    {"hw.machine", {6, 1}, [] { return pstr(profile::kProduct); }},
+    {"hw.model", {6, 2}, [] { return pstr(profile::kBoard); }},
     {"hw.ncpu", {6, 3}, [] { return i32(ncpu()); }},
     {"hw.byteorder", {6, 4}, [] { return i32(1234); }},
     {"hw.physmem", {6, 5}, [] { return i32(memsize() > 0x7fffffff ? 0x7fffffff : memsize()); }},
     {"hw.usermem", {6, 6}, [] { return i32(memsize() > 0x7fffffff ? 0x7fffffff : memsize()); }},
-    {"hw.pagesize", {6, 7}, [] { return i64(16384); }},
+    {"hw.pagesize", {6, 7}, [] { return i64(profile::g->page_size); }},
     {"hw.memsize", {6, 24}, [] { return i64(memsize()); }},
     {"hw.availcpu", {6, 25}, [] { return i32(ncpu()); }},
     {"hw.activecpu", {0}, [] { return i32(ncpu()); }},
@@ -121,19 +123,19 @@ const Entry kEntries[] = {
     {"hw.physicalcpu_max", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu_max", {0}, [] { return i32(ncpu()); }},
-    {"hw.cputype", {0}, [] { return i32(0x0100000C); }},
-    {"hw.cpusubtype", {0}, [] { return i32(2); }},
+    {"hw.cputype", {0}, [] { return i32(profile::g->cpu_type); }},
+    {"hw.cpusubtype", {0}, [] { return i32(profile::g->cpu_subtype); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
-    {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(0xda33d83du)); }},
-    {"hw.cpusubfamily", {0}, [] { return i32(2); }},
-    {"hw.cachelinesize", {0}, [] { return i64(128); }},
-    {"hw.l1icachesize", {0}, [] { return i64(131072); }},
-    {"hw.l1dcachesize", {0}, [] { return i64(65536); }},
-    {"hw.l2cachesize", {0}, [] { return i64(4194304); }},
+    {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(profile::g->cpu_family)); }},
+    {"hw.cpusubfamily", {0}, [] { return i32(profile::g->cpu_subfamily); }},
+    {"hw.cachelinesize", {0}, [] { return i64(profile::g->cache_line_size); }},
+    {"hw.l1icachesize", {0}, [] { return i64(profile::g->l1_instruction_cache); }},
+    {"hw.l1dcachesize", {0}, [] { return i64(profile::g->l1_data_cache); }},
+    {"hw.l2cachesize", {0}, [] { return i64(profile::g->l2_cache); }},
     {"hw.tbfrequency", {0}, [] { uint64_t f; asm volatile("mrs %0, cntfrq_el0" : "=r"(f)); return i64(static_cast<int64_t>(f)); }},
-    {"hw.pagesize32", {0}, [] { return i64(16384); }},
-    {"hw.targettype", {0}, [] { return str("D27"); }},
-    {"hw.product", {0}, [] { return str("iPhone14,7"); }},
+    {"hw.pagesize32", {0}, [] { return i64(profile::g->page_size); }},
+    {"hw.targettype", {0}, [] { return pstr(profile::kTargetType); }},
+    {"hw.product", {0}, [] { return pstr(profile::kProduct); }},
     {"hw.nperflevels", {0}, [] { return i32(1); }},
     {"hw.perflevel0.physicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.perflevel0.logicalcpu", {0}, [] { return i32(ncpu()); }},

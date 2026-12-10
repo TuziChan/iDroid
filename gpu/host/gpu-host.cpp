@@ -435,11 +435,16 @@ class Host {
       gpulink::Request rq;
       if (static_cast<size_t>(n) < sizeof rq) break;
       memcpy(&rq, packet.data(), sizeof rq);
-      if (rq.magic != gpulink::kMagic || rq.scalars_in > gpulink::kScalars ||
+      if (!gpulink::compatible(rq) || rq.scalars_in > gpulink::kScalars ||
           rq.scalars_out > gpulink::kScalars ||
           sizeof rq + rq.struct_in_size != static_cast<size_t>(n))
         break;
       gpulink::Reply rp = {};
+      rp.abi_version = gpulink::kAbiVersion;
+      rp.header_size = sizeof rp;
+      rp.features = gpulink::kFeatureSharedEvents;
+      if (display_out_) rp.features |= gpulink::kFeatureZeroCopyPresent;
+      if (surfaces_in_place_) rp.features |= gpulink::kFeatureSurfaceRam;
       std::vector<uint8_t> struct_out;
       int pass_fd = -1;
       switch (rq.op) {
@@ -2676,15 +2681,19 @@ class Host {
 int main(int argc, char** argv) {
   int arg = 1;
   const char* relay = nullptr;
-  uint32_t mode_width = 1170, mode_height = 2532;
+  uint32_t mode_width = 0, mode_height = 0;
   uint64_t surface_ram_mib = 1024;
   for (; arg < argc && argv[arg][0] == '-'; arg++) {
     if (!strcmp(argv[arg], "-v")) {
       g_verbose = true;
     } else if (!strcmp(argv[arg], "--display") && arg + 1 < argc) {
       relay = argv[++arg];
-    } else if (!strcmp(argv[arg], "--mode") && arg + 1 < argc &&
-               sscanf(argv[arg + 1], "%ux%u", &mode_width, &mode_height) == 2) {
+    } else if (!strcmp(argv[arg], "--mode") && arg + 1 < argc) {
+      if (sscanf(argv[arg + 1], "%ux%u", &mode_width, &mode_height) != 2 ||
+          !mode_width || !mode_height) {
+        fprintf(stderr, "gpu-host: --mode takes a non-zero WxH panel mode\n");
+        return 2;
+      }
       arg++;
     } else if (!strcmp(argv[arg], "--surface-ram") && arg + 1 < argc) {
       surface_ram_mib = strtoull(argv[++arg], nullptr, 0);
@@ -2724,6 +2733,10 @@ int main(int argc, char** argv) {
             "  --no-batch       the bundle's creates and destroys one a call, not held and sent together\n"
             "  --display RELAY  the panel's pictures go to the app as the GPU's buffers; RELAY is the\n"
             "                   command that runs the display link's relay as the app's user\n");
+    return 2;
+  }
+  if (relay && (!mode_width || !mode_height)) {
+    fprintf(stderr, "gpu-host: --display requires --mode WxH from the selected guest profile\n");
     return 2;
   }
   const char* path = argv[arg];

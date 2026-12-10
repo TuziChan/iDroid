@@ -21,8 +21,10 @@
 #include <vector>
 
 #include "gpu.h"
+#include "guest_profile.h"
 #include "hostlink.h"
 #include "iosurface.h"
+#include "iokit_abi.h"
 #include "ipc.h"
 #include "log.h"
 #include "path.h"
@@ -59,8 +61,7 @@ constexpr int32_t kIOReturnNoMemory = static_cast<int32_t>(0xe00002bd);
 constexpr int32_t kIOReturnNoSpace = static_cast<int32_t>(0xe00002db);
 constexpr uint32_t kWrappedKeyMagic = 0x574b4449;  // 'IDKW': AppleKeyStore wrapped keys
 
-// The built-in panel the framebuffer service reports (iPhone14,7).
-constexpr uint32_t kPanelWidth = 1170, kPanelHeight = 2532, kPanelPpi = 460;
+// The built-in panel comes from the selected guest device profile.
 bool g_panel_on = true;  // as iBoot leaves it, showing the logo
 
 // ---- values (OSObject trees) ---------------------------------------------------------------
@@ -1167,8 +1168,9 @@ void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, fl
   // A contact that begins at the rim of the sensor is a finger coming in over the edge
   // of the glass; the sensor says so, and edge swipes (Home, Control Center, back) are
   // only recognized for touches that began that way. 2 mm of the panel count as the rim.
-  constexpr float kRimX = 2.0f / 25.4f * kPanelPpi / kPanelWidth, kRimY = 2.0f / 25.4f * kPanelPpi / kPanelHeight;
-  if (phase == 0 && (f.x < kRimX || f.x > 1 - kRimX || f.y < kRimY || f.y > 1 - kRimY)) change |= kFromEdgeTip;
+  const float rim_x = 2.0f / 25.4f * profile::g->panel_ppi / profile::g->panel_width;
+  const float rim_y = 2.0f / 25.4f * profile::g->panel_ppi / profile::g->panel_height;
+  if (phase == 0 && (f.x < rim_x || f.x > 1 - rim_x || f.y < rim_y || f.y > 1 - rim_y)) change |= kFromEdgeTip;
   bool any = false;
   for (auto& g : g_fingers) any |= g.down;
 
@@ -1741,9 +1743,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         // volume role (APFS_VOL_ROLE_*, u16) by 0-based volume index, in the volumes' order
         uint32_t idx;
         memcpy(&idx, inband.data(), 4);
-        static const uint16_t kRoles[] = {0x1, 0x40, 0x10, 0x8, 0xC0, 0x100, 0x140};
-        if (idx >= 7) { out.ret = kIOReturnNotFound; return true; }
-        memcpy(obytes.data(), &kRoles[idx], 2);
+        if (idx >= profile::g->apfs_volume_count) { out.ret = kIOReturnNotFound; return true; }
+        uint16_t role = static_cast<uint16_t>(profile::g->apfs_volume_roles[idx]);
+        memcpy(obytes.data(), &role, 2);
       } else if (conforms(g_nodes[cn.node], gpu::kServiceClass)) {
         std::vector<uint8_t> so;
         int32_t r = gpu::method(cn.type, selector, scalars, inband, ool_addr && ool_out ? ool_out : inband_out,
@@ -1786,15 +1788,15 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           inband_out = static_cast<uint32_t>(so.size());
         }
       } else if (cls == "IOMobileFramebufferShim") {
-        // The panel of iPhone14,7: 1170 x 2532 at 460 ppi. Everything else answers
-        // success with zeros.
+        // The selected virtual panel. Everything else answers success with zeros.
         if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
-          oscal[0] = kPanelWidth;
-          oscal[1] = kPanelHeight;
+          oscal[0] = profile::g->panel_width;
+          oscal[1] = profile::g->panel_height;
         } else if (selector == 28 && scalar_out >= 1) {  // GetDotPitch
-          oscal[0] = kPanelPpi;
+          oscal[0] = profile::g->panel_ppi;
         } else if (selector == 29 && inband_out >= 8) {  // GetDisplayArea: mm, two floats
-          float mm[2] = {kPanelWidth * 25.4f / kPanelPpi, kPanelHeight * 25.4f / kPanelPpi};
+          float mm[2] = {profile::g->panel_width * 25.4f / profile::g->panel_ppi,
+                         profile::g->panel_height * 25.4f / profile::g->panel_ppi};
           memcpy(obytes.data(), mm, 8);
         } else if (selector == 12 && !scalars.empty()) {  // RequestPowerChange(on)
           g_panel_on = scalars[0] != 0;
@@ -1805,7 +1807,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         } else if (selector == 4 && scalar_out >= 1) {  // SwapBegin -> swap id
           static uint32_t swap_id = 0;
           oscal[0] = ++swap_id;
-        } else if (selector == 5 && inband.size() >= 0xac) {  // SwapEnd(swap state)
+        } else if (selector == 5 && inband.size() >= iokit_abi::swap().state_size) {  // SwapEnd(swap state)
           if (log_on(Log::kMissing)) {
             // The whole state, as non-zero 32-bit words (to learn its layout).
             char line[1024];
@@ -1818,23 +1820,23 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             logf("  SwapEnd state: %s", line);
           }
           // The state IOMobileFramebuffer.framework builds between SwapBegin and SwapEnd:
-          // the swap id at 0x98, then the IOSurface id of each of the 4 layers.
-          // Where it names events (its 5 slots of them: the value to wait for at 0x50 and
-          // the value to signal at 0x78, 8 bytes each; the two events' ports at 0x2a8 and
-          // 0x2bc, 4 bytes each), the swap is shown once those it waits on are there.
+          // the swap id, then each layer's IOSurface id. Where it names events, the swap is
+          // shown once those it waits on are there. The private offsets belong to the target's
+          // checked IOKit layout, not to the generic user-client dispatcher.
+          const auto& layout = iokit_abi::swap();
           uint32_t ids[5];
-          memcpy(ids, inband.data() + 0x98, sizeof ids);
+          memcpy(ids, inband.data() + layout.ids, sizeof ids);
           Swap swap;
           swap.id = ids[0];
-          for (int l = 1; l <= 4 && !swap.surface; ++l) swap.surface = ids[l];
-          if (inband.size() >= 0x2d0) {
-            for (int slot = 0; slot < 5; ++slot) {
+          for (size_t l = 1; l <= layout.layer_count && !swap.surface; ++l) swap.surface = ids[l];
+          if (inband.size() >= layout.events_size) {
+            for (size_t slot = 0; slot < layout.event_slots; ++slot) {
               uint32_t ports[2];
               uint64_t values[2];
-              memcpy(&ports[0], inband.data() + 0x2a8 + 4 * slot, 4);
-              memcpy(&ports[1], inband.data() + 0x2bc + 4 * slot, 4);
-              memcpy(&values[0], inband.data() + 0x50 + 8 * slot, 8);
-              memcpy(&values[1], inband.data() + 0x78 + 8 * slot, 8);
+              memcpy(&ports[0], inband.data() + layout.wait_ports + 4 * slot, 4);
+              memcpy(&ports[1], inband.data() + layout.signal_ports + 4 * slot, 4);
+              memcpy(&values[0], inband.data() + layout.wait_values + 8 * slot, 8);
+              memcpy(&values[1], inband.data() + layout.signal_values + 8 * slot, 8);
               if (uint64_t name = swap_event_name(ports[0])) swap.waits.push_back({name, values[0]});
               if (uint64_t name = swap_event_name(ports[1])) swap.signals.push_back({name, values[1]});
             }

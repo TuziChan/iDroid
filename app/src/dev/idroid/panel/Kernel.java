@@ -32,7 +32,7 @@ final class Kernel {
 
     /** Is the firmware's root file system in place (scripts/demo.sh puts it there)? */
     static boolean hasFirmware(Context c) {
-        return new File(home(c), "root/sbin/launchd").exists();
+        return new File(new File(home(c), "root"), GuestTarget.get(c).bootProgram.substring(1)).exists();
     }
 
     /** Boots iOS unless it is running already (from this or an earlier app process). */
@@ -42,6 +42,13 @@ final class Kernel {
         if (panelAnswers()) return State.RUNNING;
         killAll();  // what is left of a boot that no longer serves the panel
         File home = home(c);
+        try {
+            GuestTarget.prepare(c, new File(home, "root"));
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            Log.e(TAG, "cannot prepare the guest target", e);
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            return State.FAILED;
+        }
         HomeReady.forget(c);  // the new system says again when its Home Screen is up
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         java.util.List<String> cmd = new java.util.ArrayList<>();
@@ -52,7 +59,7 @@ final class Kernel {
         cmd.addAll(Gpu.start(c, home));  // hardware rendering, where the GPU's host starts
         cmd.addAll(lines(new File(home, "ikernel.args")));
         java.util.List<String> program = lines(new File(home, "ikernel.run"));
-        if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
+        if (program.isEmpty()) cmd.add(GuestTarget.get(c).bootProgram); else cmd.addAll(program);
         try {
             process = new ProcessBuilder(cmd)
                     .directory(home)
@@ -118,6 +125,7 @@ final class Kernel {
             if (pid == self) continue;
             try {
                 String exe = Os.readlink("/proc/" + pid + "/exe");
+                if (exe.endsWith(" (deleted)")) exe = exe.substring(0, exe.length() - 10);
                 boolean ours = exe.endsWith("/libikernel.so");
                 for (String program : Gpu.PROGRAMS) ours |= exe.endsWith("/" + program);
                 if (ours) android.os.Process.killProcess(pid);

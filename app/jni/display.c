@@ -80,13 +80,13 @@ static void set_rate(ASurfaceTransaction* t) {
 }
 
 static void send_released(int fd, uint32_t seq) {
-  struct DisplayPacket p = {kDisplayReleased, seq, 0, 0, 0};
+  struct DisplayPacket p = IDROID_DISPLAY_PACKET(kDisplayReleased, IDROID_DISPLAY_FEATURE_RELEASE, seq, 0, 0, 0);
   send(fd, &p, sizeof p, MSG_NOSIGNAL);
 }
 
 static void send_showing(void) {  // g_lock held
   if (g_client < 0) return;
-  struct DisplayPacket p = {kDisplayShowing, g_layer != NULL, 0, 0, 0};
+  struct DisplayPacket p = IDROID_DISPLAY_PACKET(kDisplayShowing, 0, g_layer != NULL, 0, 0, 0);
   send(g_client, &p, sizeof p, MSG_NOSIGNAL);
 }
 
@@ -164,6 +164,16 @@ static void forget_buffers(void) {
 }
 
 static void serve(int fd) {
+  struct DisplayPacket hello;
+  ssize_t hello_size;
+  do hello_size = recv(fd, &hello, sizeof hello, 0);
+  while (hello_size < 0 && errno == EINTR);
+  if (hello_size != (ssize_t)sizeof hello || hello.magic != kDisplayHello ||
+      !idroid_display_compatible(&hello)) {
+    close(fd);
+    LOGI("display link: incompatible host");
+    return;
+  }
   pthread_mutex_lock(&g_lock);
   g_client = fd;
   ++g_generation;
@@ -182,7 +192,7 @@ static void serve(int fd) {
     msg.msg_controllen = sizeof control;
     ssize_t n = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
     if (n < 0 && errno == EINTR) continue;
-    if (n != (ssize_t)sizeof p) break;
+    if (n != (ssize_t)sizeof p || !idroid_display_compatible(&p)) break;
     int fence = -1;
     for (struct cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
       if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;

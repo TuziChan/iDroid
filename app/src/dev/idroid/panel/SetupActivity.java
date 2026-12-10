@@ -165,7 +165,7 @@ public final class SetupActivity extends Activity {
 
     private void welcome() {
         title.setText(R.string.welcome_title);
-        text(body, getString(R.string.welcome_body, Setup.bytes(FirmwareDownload.TOTAL)), 16, WHITE);
+        text(body, getString(R.string.welcome_body, Setup.bytes(GuestTarget.get(this).total())), 16, WHITE);
         next.setText(R.string.welcome_start);
     }
 
@@ -340,9 +340,10 @@ public final class SetupActivity extends Activity {
             return;
         }
         next.setEnabled(false);
-        String total = Setup.bytes(FirmwareDownload.TOTAL);
-        text(body, getString(R.string.firmware_body, FirmwareDownload.VERSION, FirmwareDownload.BUILD,
-                FirmwareDownload.DEVICE_NAME, total), 16, WHITE);
+        GuestTarget target = GuestTarget.get(this);
+        String total = Setup.bytes(target.total());
+        text(body, getString(R.string.firmware_body, target.version, target.build,
+                target.name, total), 16, WHITE);
         if (FirmwareDownload.downloaded(this)) {
             // Downloaded: made into the root on this device (FirmwareInstall), which takes minutes.
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
@@ -406,11 +407,12 @@ public final class SetupActivity extends Activity {
         if (FirmwareDownload.downloaded(this)) {
             FirmwareInstall.Status i = FirmwareInstall.status;
             boolean on = DownloadService.installing();
-            int permille = on ? (int) (i.done * 1000 / FirmwareInstall.TOTAL) : 0;
+            long installTotal = GuestTarget.get(this).installTotal();
+            int permille = on ? (int) (i.done * 1000 / installTotal) : 0;
             progress.setProgress(permille);
             progressText.setText(on ? installStep(this) + " · " + permille / 10 + " %" : "");
             progressDetail.setText(on && i.rate > 0
-                    ? getString(R.string.time_left, Setup.duration(this, (long) ((FirmwareInstall.TOTAL - i.done) / i.rate)))
+                    ? getString(R.string.time_left, Setup.duration(this, (long) ((installTotal - i.done) / i.rate)))
                     : on ? getString(R.string.install_keep_open) : "");
             progressDetail.setTextColor(GREY);
             return;
@@ -418,15 +420,15 @@ public final class SetupActivity extends Activity {
         FirmwareDownload.Status s = FirmwareDownload.status;
         boolean running = DownloadService.running();
         long done = running ? s.done : FirmwareDownload.have(this);
-        progress.setProgress((int) (done * 1000 / FirmwareDownload.TOTAL));
-        progressText.setText(getString(R.string.firmware_progress, Setup.bytes(done), Setup.bytes(FirmwareDownload.TOTAL)));
+        progress.setProgress((int) (done * 1000 / GuestTarget.get(this).total()));
+        progressText.setText(getString(R.string.firmware_progress, Setup.bytes(done), Setup.bytes(GuestTarget.get(this).total())));
         String detail = "";
         int color = GREY;
         switch (s.phase) {
             case CONNECTING: detail = getString(R.string.firmware_connecting); break;
             case DOWNLOADING:
                 if (s.speed > 0) detail = getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.TOTAL - done) / s.speed)));
+                        Setup.duration(this, (long) ((GuestTarget.get(this).total() - done) / s.speed)));
                 break;
             case WAITING: detail = getString(R.string.firmware_waiting, s.retryIn); color = AMBER; break;
             case VERIFYING: detail = getString(R.string.firmware_verifying); break;

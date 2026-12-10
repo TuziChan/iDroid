@@ -59,7 +59,9 @@ final class Gpu {
             cmd.add(host.getPath());
             List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
             if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-            Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", SOCKET);
+            GuestTarget target = GuestTarget.get(c);
+            Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so",
+                    "--mode", target.panelWidth + "x" + target.panelHeight, SOCKET);
             ProcessBuilder b = new ProcessBuilder(cmd)
                     .directory(dir)
                     .redirectErrorStream(true)

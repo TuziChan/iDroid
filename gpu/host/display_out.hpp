@@ -126,16 +126,17 @@ class DisplayOut {
     if (!sent_.count(id)) {
       AHardwareBuffer_Desc d = {};
       AHardwareBuffer_describe(buffer, &d);
-      DisplayPacket p = {kDisplayBuffer, static_cast<uint32_t>(id), static_cast<uint32_t>(id >> 32), d.width,
-                         d.height};
+      DisplayPacket p = IDROID_DISPLAY_PACKET(kDisplayBuffer, 0, static_cast<uint32_t>(id),
+                                               static_cast<uint32_t>(id >> 32), d.width, d.height);
       ok = send(link_, &p, sizeof p, MSG_NOSIGNAL) == static_cast<ssize_t>(sizeof p) &&
            AHardwareBuffer_sendHandleToUnixSocket(buffer, link_) == 0;
       if (ok) sent_.insert(id);
     }
     const uint32_t seq = ++seq_;
     if (ok) {
-      DisplayPacket p = {kDisplayFrame, static_cast<uint32_t>(id), static_cast<uint32_t>(id >> 32), seq,
-                         fence >= 0 ? 1u : 0u};
+      DisplayPacket p = IDROID_DISPLAY_PACKET(kDisplayFrame, fence >= 0 ? IDROID_DISPLAY_FEATURE_FENCES : 0,
+                                               static_cast<uint32_t>(id), static_cast<uint32_t>(id >> 32), seq,
+                                               fence >= 0 ? 1u : 0u);
       iovec iov = {&p, sizeof p};
       msghdr msg = {};
       msg.msg_iov = &iov;
@@ -200,7 +201,15 @@ class DisplayOut {
         say_("the display: no relay (%s)", strerror(errno));
         return;
       }
+      DisplayPacket hello = IDROID_DISPLAY_PACKET(
+          kDisplayHello, IDROID_DISPLAY_FEATURE_FENCES | IDROID_DISPLAY_FEATURE_RELEASE, 0, 0, 0, 0);
+      if (send(sv[0], &hello, sizeof hello, MSG_NOSIGNAL) != static_cast<ssize_t>(sizeof hello)) {
+        close(sv[0]);
+        waitpid(pid, nullptr, 0);
+        continue;
+      }
       {
+        // Do not let image_available publish a frame before the app's hello exchange.
         std::lock_guard<std::mutex> hold(lock_);
         link_ = sv[0];
       }
@@ -209,7 +218,7 @@ class DisplayOut {
         ssize_t n;
         do n = recv(sv[0], &p, sizeof p, 0);
         while (n < 0 && errno == EINTR);
-        if (n != static_cast<ssize_t>(sizeof p)) break;
+        if (n != static_cast<ssize_t>(sizeof p) || !idroid_display_compatible(&p)) break;
         std::lock_guard<std::mutex> hold(lock_);
         if (p.magic == kDisplayReleased) {
           auto it = held_.find(p.a);

@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"flag"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -193,19 +194,10 @@ type regNode struct {
 
 // Values iBoot would fill in from syscfg; anything else left as a placeholder is dropped.
 var fills = map[string][]byte{
-	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
-	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
-	"region-info":             []byte("CH/A\x00"),
-	"model-number":            []byte("MPUX3\x00"),
-	"regulatory-model-number": []byte("A2649\x00"),
-	"config-number":           make([]byte, 16),
-	"unique-chip-id":          u64(0x001A2B3C4D5E6F70),
-	"chip-id":                 u32(0x8110),
-	"board-id":                u32(0x0E),
-	"mac-address-wifi0":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
-	"mac-address-bluetooth0":  {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x02},
-	"mac-address-ethernet0":   {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x03},
-	"local-mac-address":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
+	"mac-address-wifi0":      {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
+	"mac-address-bluetooth0": {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x02},
+	"mac-address-ethernet0":  {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x03},
+	"local-mac-address":      {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
 }
 
 // Properties XNU adds to device tree nodes at boot.
@@ -214,7 +206,8 @@ var added = map[string][]kv{
 	"chosen": {
 		// iBoot writes the panel's UI scale here (3: @3x, 390 x 844 points on this panel);
 		// MobileGestalt's main-screen-scale and with it every UIKit size come from it.
-		{"display-scale", vData(u32(3))},
+		// display-scale is supplied by the selected virtual device below.
+
 		// The fuse state iBoot reports. The template has zeros; this is a production-fused
 		// device that has been demoted (certificate production/secure, effective AP
 		// production status 0). It is the closest real state to this environment, where
@@ -235,6 +228,31 @@ var added = map[string][]kv{
 // object storage).
 var removed = map[string]bool{"xART": true}
 
+func targetFill(t *target, name string) ([]byte, bool) {
+	switch name {
+	case "serial-number":
+		return []byte(t.Device.SerialNumber + "\x00"), true
+	case "mlb-serial-number":
+		return []byte(t.Device.MlbSerialNumber + "\x00"), true
+	case "region-info":
+		return []byte(t.Device.RegionInfo + "\x00"), true
+	case "model-number":
+		return []byte(t.Device.ModelNumber + "\x00"), true
+	case "regulatory-model-number":
+		return []byte(t.Device.RegulatoryModel + "\x00"), true
+	case "config-number":
+		return make([]byte, 16), true
+	case "unique-chip-id":
+		return u64(0x001A2B3C4D5E6F70), true
+	case "chip-id":
+		return u32(t.Device.ChipID), true
+	case "board-id":
+		return u32(t.Device.BoardID), true
+	}
+	f, ok := fills[name]
+	return f, ok
+}
+
 func u32(v uint32) []byte { return binary.LittleEndian.AppendUint32(nil, v) }
 func u64(v uint64) []byte { return binary.LittleEndian.AppendUint64(nil, v) }
 
@@ -248,11 +266,11 @@ type ids struct{ next uint64 }
 
 func (i *ids) take() uint64 { i.next++; return i.next - 1 }
 
-func dtToNodes(n *dtNode, id *ids) *regNode {
+func dtToNodes(t *target, n *dtNode, id *ids) *regNode {
 	var props vDict
 	for _, p := range n.props {
 		if p.placeholder {
-			if f, ok := fills[p.name]; ok {
+			if f, ok := targetFill(t, p.name); ok {
 				props.set(p.name, vData(f))
 			}
 			continue
@@ -266,14 +284,17 @@ func dtToNodes(n *dtNode, id *ids) *regNode {
 	for _, e := range added[name] {
 		props.set(e.k, e.v)
 	}
+	if name == "chosen" {
+		props.set("display-scale", vData(u32(t.Device.Panel.Scale)))
+	}
 	r := &regNode{name: name, class: "IOService", chain: []string{"IOService", "IORegistryEntry", "OSObject"},
 		planes: 2, props: props, id: id.take()}
 	for _, c := range n.children {
 		v, _ := c.prop("name")
-		if removed[cstr(v)] {
+		if removed[cstr(v)] && !(cstr(v) == "xART" && t.Capabilities["xart"]) {
 			continue
 		}
-		r.children = append(r.children, dtToNodes(c, id))
+		r.children = append(r.children, dtToNodes(t, c, id))
 	}
 	return r
 }
@@ -302,9 +323,9 @@ func volumeUUID(bsd string) string {
 	return fmt.Sprintf("D27A%08X-0000-4000-8000-000000000001", h.Sum32()%0xFFFFFFFF)
 }
 
-func buildRegistry(dt *dtNode) *regNode {
+func buildRegistry(t *target, dt *dtNode) *regNode {
 	id := &ids{0x100000100}
-	tree := dtToNodes(dt, id)
+	tree := dtToNodes(t, dt, id)
 	// Only services the kernel implements (or that are harmless when present) are published:
 	// a published service sends its clients down the hardware path.
 	services := []*regNode{
@@ -392,8 +413,12 @@ func buildRegistry(dt *dtNode) *regNode {
 		}
 		return &regNode{name: name, class: "IOHIDEventDriver", chain: hidChain, planes: 1, id: id.take(), props: props}
 	}
-	services = append(services, hid("touchscreen", "Touchscreen", 0x0D, 0x04, vDict{{"DisplayIntegrated", vBool(true)}}))
-	services = append(services, hid("buttons", "Buttons", 0x0C, 0x01, nil))
+	if t.Capabilities["touchscreen"] {
+		services = append(services, hid("touchscreen", "Touchscreen", 0x0D, 0x04, vDict{{"DisplayIntegrated", vBool(true)}}))
+	}
+	if t.Capabilities["buttons"] {
+		services = append(services, hid("buttons", "Buttons", 0x0C, 0x01, nil))
+	}
 
 	var find func(n *regNode, name string) *regNode
 	find = func(n *regNode, name string) *regNode {
@@ -410,7 +435,7 @@ func buildRegistry(dt *dtNode) *regNode {
 	// One Data volume holds everything here: without the separate User volume (and the
 	// sessions restore binds to it) the tree must not announce the split layout, or
 	// usermanagerd refuses to boot with no user sessions.
-	if fs := find(tree, "filesystems"); fs != nil {
+	if fs := find(tree, "filesystems"); fs != nil && !t.Capabilities["extendedApfs"] {
 		fs.props.del("e-apfs")
 	}
 	var drop func(n *regNode, name string)
@@ -429,29 +454,33 @@ func buildRegistry(dt *dtNode) *regNode {
 	// No Wi-Fi chip is emulated: with the tree's wlan node launchd loads wifid, which then
 	// never gets as far as serving its clients, and they wait for it forever. Without the
 	// node the job is not loaded and lookups of its services fail at once.
-	drop(tree, "wlan")
+	if !t.Capabilities["wifi"] {
+		drop(tree, "wlan")
+	}
 	// No modem either: without the baseband node launchd loads CommCenter's non-cellular
 	// job and the telephony stack answers as on a Wi-Fi-only device, instead of waiting
 	// for a baseband that never boots.
-	drop(tree, "baseband")
+	if !t.Capabilities["cellular"] {
+		drop(tree, "baseband")
+	}
 	// Display: the framebuffer service sits on the DeviceTree's display pipe (disp0), where
 	// IOMobileFramebuffer.framework looks for device_type and the panel properties.
-	if disp0 := find(tree, "disp0"); disp0 != nil {
-		disp0.children = append(disp0.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
+	if disp0 := find(tree, t.Device.DisplayNode); disp0 != nil {
+		disp0.children = append(disp0.children, &regNode{name: t.Device.DisplayNode, class: "IOMobileFramebufferShim",
 			chain: append([]string{"IOMobileFramebufferShim", "IOMobileFramebuffer"}, base...), planes: 1, id: id.take(),
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
 	}
-	platform := &regNode{name: "D27AP", class: "AppleARMPE",
-		chain: []string{"AppleARMPE", "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
-		props: vDict{{"IOPlatformSerialNumber", vStr("F2LXJ0NN0D27")},
-			{"IOPlatformUUID", vStr("6B0E3C9A-1D27-4F2A-9C11-D27A00000001")},
-			{"model", vData("iPhone14,7\x00")}, {"compatible", vData("D27AP\x00iPhone14,7\x00AppleARM\x00")},
+	platform := &regNode{name: t.Device.Board, class: t.Device.PlatformClass,
+		chain: []string{t.Device.PlatformClass, "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
+		props: vDict{{"IOPlatformSerialNumber", vStr(t.Device.SerialNumber)},
+			{"IOPlatformUUID", vStr(t.Device.PlatformUUID)},
+			{"model", vData(t.Device.Product + "\x00")}, {"compatible", vData(t.Device.Board + "\x00" + t.Device.Product + "\x00AppleARM\x00")},
 			{"IOPolledInterface", vStr("")}},
 		children: services}
 	return &regNode{name: "Root", class: "IORegistryEntry", chain: []string{"IORegistryEntry", "OSObject"}, planes: 3,
-		id: 0x100000100 - 1, props: vDict{{"IOKitBuildVersion", vStr("Darwin Kernel Version 27.2.0")},
-			{"OSKernelCPUType", vU32(0x0100000C)}, {"OSKernelCPUSubtype", vU32(2)},
+		id: 0x100000100 - 1, props: vDict{{"IOKitBuildVersion", vStr(t.OS.DarwinVersion)},
+			{"OSKernelCPUType", vU32(t.Device.CPUType)}, {"OSKernelCPUSubtype", vU32(t.Device.CPUSubtype)},
 			{"IORegistryPlanes", vDict{{"IOService", vStr("IOService")}, {"IODeviceTree", vStr("IODeviceTree")}}}},
 		children: []*regNode{platform, tree}}
 }
@@ -528,7 +557,7 @@ func nodeValue(n *regNode) value {
 }
 
 // makeRegistry turns the phone's DeviceTree (an IM4P, or its payload) into registry.bin.
-func makeRegistry(devicetree, out string) error {
+func makeRegistry(t *target, devicetree, out string) error {
 	b, err := os.ReadFile(devicetree)
 	if err != nil {
 		return err
@@ -543,13 +572,20 @@ func makeRegistry(devicetree, out string) error {
 		return err
 	}
 	s := &ser{out: []byte{0xd3, 0, 0, 0}}
-	s.value(nodeValue(buildRegistry(dt)), true)
+	s.value(nodeValue(buildRegistry(t, dt)), true)
 	return os.WriteFile(out, s.out, 0o644)
 }
 
 func registryCmd(args []string) error {
-	if len(args) != 2 {
+	fl := flag.NewFlagSet("registry", flag.ExitOnError)
+	targetPath := targetFlag(fl)
+	fl.Parse(args)
+	t, err := targetFromFlag(*targetPath)
+	if err != nil {
+		return err
+	}
+	if fl.NArg() != 2 {
 		usage()
 	}
-	return makeRegistry(args[0], args[1])
+	return makeRegistry(t, fl.Arg(0), fl.Arg(1))
 }

@@ -19,13 +19,13 @@ import (
 // a root that has booted (scripts/prepare-data.sh runs it before every boot from a
 // computer): what the system has made since is kept, except where it says otherwise.
 // lockscreen leaves the phone's lock screen as the firmware has it.
-func prepareData(root, ikernel string, lockscreen bool) error {
+func prepareData(t *target, root, ikernel string, lockscreen bool) error {
 	v := filepath.Join(root, "private/var")
 	// The xART gigalocker SEP makes at restore, named after the platform UUID (gethostuuid).
 	if err := os.MkdirAll(filepath.Join(root, "private/xarts"), 0o755); err != nil {
 		return err
 	}
-	if err := touch(filepath.Join(root, "private/xarts/6B0E3C9A-1D27-4F2A-9C11-D27A00000001.gl")); err != nil {
+	if err := touch(filepath.Join(root, "private/xarts", t.Device.PlatformUUID+".gl")); err != nil {
 		return err
 	}
 	for _, d := range []string{"tmp", "vm", "boot", "containers/Shared/SystemGroup", "containers/Data/System",
@@ -101,10 +101,10 @@ func prepareData(root, ikernel string, lockscreen bool) error {
 	if err := markMigrated(root, v); err != nil {
 		return err
 	}
-	if err := pruneLaunchdCache(root); err != nil {
+	if err := pruneLaunchdCache(t, root); err != nil {
 		return err
 	}
-	if err := ensureOwnJobs(root); err != nil {
+	if err := ensureOwnJobs(t, root); err != nil {
 		return err
 	}
 	return disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"))
@@ -309,12 +309,26 @@ func touch(path string) error {
 
 func dataCmd(args []string) error {
 	fl := flag.NewFlagSet("data", flag.ExitOnError)
+	targetPath := targetFlag(fl)
 	root := fl.String("root", "", "the root")
 	ikernel := fl.String("ikernel", "", "ikernel, which runs the firmware's newfs_apfs for the disk")
 	lockscreen := fl.Bool("lockscreen", false, "keep the phone's lock screen")
 	fl.Parse(args)
+	t, err := targetFromFlag(*targetPath)
+	if err != nil {
+		return err
+	}
 	if *root == "" || *ikernel == "" || fl.NArg() != 0 {
 		usage()
 	}
-	return prepareData(*root, *ikernel, *lockscreen)
+	if err := ensureTargetRoot(t, *root); err != nil {
+		return err
+	}
+	if err := writeGuestProfile(t, t.profileHostPath(*root)); err != nil {
+		return err
+	}
+	if err := writeTargetManifest(t, *root); err != nil {
+		return err
+	}
+	return prepareData(t, *root, *ikernel, *lockscreen)
 }

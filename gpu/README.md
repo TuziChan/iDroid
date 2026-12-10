@@ -15,11 +15,17 @@ iOS process                          ikernel                    gpu-host (Androi
   iOS out of its tree and put into the root at `/System/Library/Extensions`. iOS's Metal
   loads it for the accelerator service ikernel's registry shows (`RgfxAccelerator`).
 - **ikernel** carries the bundle's calls as they are (`kernel/gpu.cpp`, `gpu_link.h`) to
-  the host over a socket (`--gpu SOCKET`), and maps the memory the host grants.
+  the host over a socket (`--gpu SOCKET`), and maps the memory the host grants. Every request
+  and reply carries the GPU-link ABI version and header size; the hello reply also carries
+  feature bits, so an APK and a host of different builds fail explicitly instead of misreading
+  a call.
 - **gpu-host** (`gpu/host`) holds the library's graphics device and does what the guest's
   kernel extension does on a Mac: the control ring, the region's blocks, contexts, shared
   events. It also shows the frames: each swap's surface is drawn into an AHardwareBuffer
-  that goes to the app's layer (`kernel/display_link.h`), no copy on the way.
+  that goes to the app's layer (`kernel/display_link.h`), no copy on the way. The display
+  link has its own versioned hello/packet headers. A direct `--display` invocation must pass
+  the selected guest panel as `--mode WxH`; the app and boot scripts read it from the target
+  manifest rather than assuming iPhone14,7.
 
 The app carries all of it and uses it by itself (below); `scripts/boot-gpu.sh` is the
 same thing as adb's shell user, for development.

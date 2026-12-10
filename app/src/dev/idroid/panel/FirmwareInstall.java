@@ -26,14 +26,7 @@ final class FirmwareInstall {
      * this firmware's (FirmwareDownload's build).
      */
     private static final String[] STEPS = {"system", "cryptex", "cache", "registry", "data"};
-    private static final long[] WEIGHTS = {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L};
-    static final long TOTAL;
-    static {
-        long t = 0;
-        for (long w : WEIGHTS) t += w;
-        TOTAL = t;
-    }
-
+    // TOTAL is GuestTarget.installTotal(), so no initializer ordering is involved.
     enum Phase { IDLE, RUNNING, DONE, FAILED }
 
     static final class Status {
@@ -47,11 +40,13 @@ final class FirmwareInstall {
     static final Status status = new Status();
 
     private final Context context;
+    private final GuestTarget target;
     private volatile Process process;
     private volatile boolean stopped;
 
     FirmwareInstall(Context c) {
         context = c.getApplicationContext();
+        target = GuestTarget.get(context);
     }
 
     static File staging(Context c) {
@@ -81,7 +76,10 @@ final class FirmwareInstall {
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
         try {
+            File manifest = new File(Kernel.home(context), "target.active.json");
+            GuestTarget.prepareManifest(context, manifest);
             ProcessBuilder b = new ProcessBuilder(libs + "/libfwprep.so", "install",
+                    "-target", manifest.getPath(),
                     "-firmware", FirmwareDownload.dir(context).getPath(),
                     "-root", staging.getPath(),
                     "-ikernel", libs + "/libikernel.so")
@@ -95,13 +93,13 @@ final class FirmwareInstall {
                 for (String line; (line = r.readLine()) != null; ) {
                     String[] w = line.split(" ", 3);
                     if (w[0].equals("step") && w.length > 1) {
-                        if (status.step >= 0) base += WEIGHTS[status.step];
+                        if (status.step >= 0) base += weight(status.step);
                         status.step = indexOf(w[1]);
                         if (w[1].equals("done")) finished = true;
                         status.done = base;
                     } else if (w[0].equals("progress") && w.length > 2 && status.step >= 0) {
                         long a = Long.parseLong(w[1]), t = Long.parseLong(w[2].split(" ")[0]);
-                        long weight = WEIGHTS[status.step];
+                        long weight = weight(status.step);
                         // Unpacking reports bytes written (and files); the others "n of t".
                         long part = status.step <= 1 ? Math.min(a, weight) : (t > 0 ? weight * a / t : 0);
                         status.done = base + part;
@@ -125,7 +123,7 @@ final class FirmwareInstall {
             if (exit != 0 || !finished) throw new IOException(lastError != null ? lastError : "fwprep exited with " + exit);
             if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
             if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
-            status.done = TOTAL;
+            status.done = target.installTotal();
             status.phase = Phase.DONE;
             Log.i(TAG, "firmware installed");
             return true;
@@ -137,6 +135,10 @@ final class FirmwareInstall {
         } finally {
             process = null;
         }
+    }
+
+    private long weight(int step) {
+        return step >= 0 && step < STEPS.length ? target.installWeights.optLong(STEPS[step]) : 0;
     }
 
     private static int indexOf(String step) {

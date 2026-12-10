@@ -4,12 +4,11 @@
 // (app/src/.../FirmwareDownload.java) to the root ikernel boots. It is the one place each
 // step is done, on the device and on a computer alike:
 //
-//	fwprep install -firmware DIR -root DIR -ikernel PATH   all of it (what the app runs)
-//	fwprep cache [-from SRC | -patch-only] [-ldar] DIR      the shared cache (cache.go)
-//	fwprep registry DEVICETREE OUT.bin                       the IOKit registry (registry.go)
-//	fwprep data -root DIR -ikernel PATH [-lockscreen]        the Data volume's restore leftovers
-//	                                                         (data.go; scripts/prepare-data.sh)
-//	fwprep job -root DIR                                      iDroid's own daemons into launchd's
+//	fwprep install -target TARGET.json -firmware DIR -root DIR -ikernel PATH  all of it
+//	fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] DIR     shared cache
+//	fwprep registry -target TARGET.json DEVICETREE OUT.bin                   IOKit registry
+//	fwprep data -target TARGET.json -root DIR -ikernel PATH [-lockscreen]    Data volume
+//	fwprep job -target TARGET.json -root DIR                                 own launchd jobs
 //	                                                         job cache (launchd.go)
 //	fwprep ls IMAGE.aea [PATH], extract, decrypt              looking into the images
 //
@@ -32,6 +31,12 @@ func main() {
 	switch os.Args[1] {
 	case "install":
 		err = install(os.Args[2:])
+	case "profile":
+		err = profileCmd(os.Args[2:])
+	case "validate":
+		err = validateCmd(os.Args[2:])
+	case "print":
+		err = printCmd(os.Args[2:])
 	case "ls":
 		err = ls(os.Args[2:])
 	case "extract":
@@ -57,13 +62,16 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage: fwprep install -firmware DIR -root DIR -ikernel PATH
+	fmt.Fprintln(os.Stderr, `usage: fwprep install -target TARGET.json -firmware DIR -root DIR -ikernel PATH
+       fwprep validate -target TARGET.json
+       fwprep print -target TARGET.json FIELD
+       fwprep profile -target TARGET.json (-root ROOT | -out FILE) [-check-root]
        fwprep ls IMAGE [PATH]
        fwprep extract IMAGE DEST [PATH]
        fwprep decrypt IMAGE.aea OUT
-       fwprep cache [-from SRC | -patch-only] [-ldar] DIR
-       fwprep registry DEVICETREE OUT.bin
-       fwprep data -root DIR -ikernel PATH [-lockscreen]
-       fwprep job -root DIR`)
+       fwprep cache -target TARGET.json [-from SRC | -patch-only] [-ldar] DIR
+       fwprep registry -target TARGET.json DEVICETREE OUT.bin
+       fwprep data -target TARGET.json -root DIR -ikernel PATH [-lockscreen]
+       fwprep job -target TARGET.json -root DIR`)
 	os.Exit(2)
 }

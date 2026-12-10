@@ -12,6 +12,9 @@
 #include <cstring>
 
 #include "gpu.h"
+#include "guest_profile.h"
+#include "host_capabilities.h"
+#include "host_backend.h"
 #include "hostlink.h"
 #include "commpage.h"
 #include "loader.h"
@@ -38,7 +41,7 @@ void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
           "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
-          "[--scratch DIR] "
+          "[--scratch DIR] [--host-check] "
           "/guest/program [args...]\n");
   exit(2);
 }
@@ -76,6 +79,8 @@ int main(int argc, char** argv) {
     sigaction(SIGSYS, &sa, nullptr);
   }
   const char* root = nullptr;
+  bool host_check = false;
+  const char* backend_name = "android-loopback";
   const char* gpu_record = nullptr;
   const char* gpu_host = nullptr;
   const char* scratch = nullptr;
@@ -87,7 +92,9 @@ int main(int argc, char** argv) {
   envs[nenv++] = "TMPDIR=/tmp/";
   int i = 1;
   for (; i < argc && argv[i][0] == '-'; ++i) {
-    if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
+    if (!strcmp(argv[i], "--host-check")) host_check = true;
+    else if (!strcmp(argv[i], "--host-backend") && i + 1 < argc) backend_name = argv[++i];
+    else if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
     else if (!strcmp(argv[i], "--log") && i + 1 < argc) g_log_mask |= parse_log(argv[++i]);
     else if (!strcmp(argv[i], "-e") && i + 1 < argc && nenv < 62) envs[nenv++] = argv[++i];
     else if (!strcmp(argv[i], "--guest-env") && i + 1 < argc && proc::g_nguest_env < 16)
@@ -130,6 +137,15 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--only") && i + 1 < argc) snprintf(g_log_only, sizeof g_log_only, "%s", argv[++i]);
     else usage();
   }
+  if (!host::select_backend(backend_name)) fatal("unknown host backend %s", backend_name);
+  if (host_check) {
+    const auto host = host::probe();
+    printf("host backend=%s abi=android-linux-arm64 page_size=%d processors=%d hwcap=%#lx hwcap2=%#lx "
+           "kernel=%d.%d arm64_baseline=%s linux_abi=%s\n", backend_name, host.page_size, host.processors,
+           host.hwcap, host.hwcap2, host.kernel_major, host.kernel_minor,
+           host::has_arm64_baseline(host) ? "yes" : "no", host::has_linux_abi(host) ? "yes" : "no");
+    return host::has_arm64_baseline(host) && host::has_linux_abi(host) ? 0 : 1;
+  }
   if (!root || i >= argc) usage();
   envs[nenv] = nullptr;
   const char* program = argv[i];
@@ -151,10 +167,16 @@ int main(int argc, char** argv) {
       closedir(d);
     }
   }
+  const auto host = host::probe();
+  ILOG(kLoad, "host android-linux-arm64 kernel %d.%d hwcap %#lx/%#lx page %d cpus %d",
+       host.kernel_major, host.kernel_minor, host.hwcap, host.hwcap2, host.page_size, host.processors);
+  if (!host::has_arm64_baseline(host) || !host::has_linux_abi(host))
+    fatal("the Android host lacks ikernel's required CPU or Linux ABI; run ikernel --host-check");
+  profile::load();
   shm::init();
   // launchd is pid 1; other first programs (tests) get an ordinary pid, since pid 1
   // makes dyld point stdin/stdout/stderr at /dev/null.
-  if (first_pid < 0) first_pid = strcmp(program, "/sbin/launchd") == 0 ? 1 : 100;
+  if (first_pid < 0) first_pid = strcmp(program, profile::str(profile::kBootProgram)) == 0 ? 1 : 100;
   ipc::init(first_pid);
   proc::init_first(first_pid);
   memobj::init();

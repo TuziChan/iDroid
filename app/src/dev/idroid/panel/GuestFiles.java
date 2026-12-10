@@ -70,7 +70,8 @@ final class GuestFiles {
      * one place that writes the cache: a firmware install makes it again from the firmware's).
      */
     private static void installerJob(Context c, File root) {
-        File cache = new File(root, "System/Library/xpc/launchd.plist");
+        GuestTarget target = GuestTarget.get(c);
+        File cache = new File(root, target.launchdJobCache);
         try {
             // A binary plist keeps its strings as they are: the label is in it once the job is.
             byte[] all = readAll(cache);
@@ -80,7 +81,9 @@ final class GuestFiles {
                 Log.w(TAG, "no fwprep in this build: no app installer");
                 return;
             }
-            Process p = new ProcessBuilder(fwprep.getPath(), "job", "-root", root.getPath())
+            Process p = new ProcessBuilder(fwprep.getPath(), "job", "-target",
+                            new File(root.getParentFile(), "target.active.json").getPath(),
+                            "-root", root.getPath())
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
                     .start();

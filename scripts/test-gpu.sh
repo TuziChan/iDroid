@@ -24,6 +24,8 @@
 # Logs: build/gpu/guest.log (ikernel and the program), build/gpu/host.log (the host).
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
+cd "$REPO"
+. scripts/target.sh
 gpu_target
 MODE=run
 case "${1:-}" in
@@ -31,6 +33,11 @@ case "${1:-}" in
     --script) MODE=script; SCRIPT=$2; shift 2 ;;
 esac
 ROOT=$D/root
+if dsystem; then
+    IDROID_PROFILE_READONLY=1 scripts/install-profile.sh
+else
+    scripts/install-profile.sh
+fi
 mkdir -p "$GPU_OUT/tmp"
 LIB=$GPU_OUT/host/lib/libreims_vgpu.so
 if [ "${IDROID_TARGET:-shell}" = app ]; then

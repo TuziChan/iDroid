@@ -18,6 +18,7 @@
 
 #include "darwin.h"
 #include "gpu.h"
+#include "guest_profile.h"
 #include "log.h"
 #include "path.h"
 #include "signals.h"
@@ -64,8 +65,8 @@ T rd(const uint8_t* p) {
 }
 
 bool is_cache_file(const char* name) {
-  static const char kPrefix[] = "dyld_shared_cache_arm64e";
-  if (strncmp(name, kPrefix, sizeof kPrefix - 1) != 0) return false;
+  const char* prefix = profile::str(profile::kCacheBasename);
+  if (strncmp(name, prefix, strlen(prefix)) != 0) return false;
   const char* dot = strrchr(name, '.');
   if (!dot) return true;
   return strcmp(dot, ".atlas") != 0 && strcmp(dot, ".symbols") != 0 &&
@@ -132,6 +133,8 @@ void map_cache_file(const char* host_path, bool first) {
   }
   if (first) {
     memcpy(g_cache.uuid, hdr + 0x58, 16);
+    if (memcmp(g_cache.uuid, profile::g->cache_uuid, 16) != 0)
+      fatal("shared cache UUID does not match target %s", profile::str(profile::kId));
     // dyldInCacheMH / dyldInCacheEntry (dyld_cache_header offsets 0x78/0x80, dyld-1378)
     g_cache.dyld_mh = rd<uint64_t>(hdr + 0x78);
     g_cache.dyld_entry = rd<uint64_t>(hdr + 0x80);
@@ -166,39 +169,51 @@ void make_dynamic_region(const char* guest_dir) {
   memcpy(p + 16, fsid, 8);
   memcpy(p + 24, objid, 8);
   uint32_t cryptex_off = 80;
-  memcpy(p + 32, &cryptex_off, 4);
-  strcpy(reinterpret_cast<char*>(p + cryptex_off), "/System/Cryptexes/OS");
   uint32_t cache_off = 256;
+  const char* cryptex = profile::str(profile::kCryptexRoot);
+  char cache_path[path::kMax];
+  snprintf(cache_path, sizeof cache_path, "%s/%s", profile::str(profile::kCryptexCachePath),
+           profile::str(profile::kCacheBasename));
+  if (cryptex_off + strlen(cryptex) + 1 > g_cache.dynamic_size ||
+      cache_off + strlen(cache_path) + 1 > g_cache.dynamic_size)
+    fatal("dynamic region is too small for the target's cache paths");
+  memcpy(p + 32, &cryptex_off, 4);
+  memcpy(p + cryptex_off, cryptex, strlen(cryptex) + 1);
   memcpy(p + 36, &cache_off, 4);
-  strcpy(reinterpret_cast<char*>(p + cache_off),
-         "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+  memcpy(p + cache_off, cache_path, strlen(cache_path) + 1);
   mprotect(p, len, PROT_READ);
-  register_file(g_cache.dev, g_cache.ino, "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+  register_file(g_cache.dev, g_cache.ino, cache_path);
   (void)guest_dir;
 }
 
 // Where there is a GPU, the window server composites with Metal as it does on a phone:
 // the two functions of QuartzCore that fwprep turned to the CPU renderer in the cache's
-// file (codePatches in tools/fwprep/cache.go) get their first instructions back, in this
+// file (the target manifest's guarded patches) get their first instructions back, in this
 // process's copy of the pages. A word that is neither the patch's nor the original's is
-// another cache: left alone.
+// another cache: left alone. Only patches flagged gpuRestore are undone here.
 void restore_metal_compositor() {
-  struct Word { uint64_t addr; uint32_t patched, original; };
-  static const Word kWords[] = {
-      {0x184301BB4, 0x140DBE09, 0xD503237F},  // AccelServer::renderer: b sw_renderer / pacibsp
-      {0x1846BA540, 0xD2800000, 0xD503237F},  // CAMetalContextCreate: mov x0, #0 / pacibsp
-      {0x1846BA544, 0xD65F03C0, 0xA9BE4FF4},  //   ret / stp x20, x19, [sp, #-0x20]!
-  };
-  for (const Word& w : kWords) {
-    auto* p = reinterpret_cast<uint32_t*>(w.addr);
-    if (!vm::range_in_guest(w.addr, 4) || (*p != w.patched && *p != w.original)) {
-      logf("ikernel: the cache's QuartzCore is not the one known: the window server stays on the CPU");
-      return;
+  for (uint32_t i = 0; i < profile::g->patch_count; ++i) {
+    const auto& patch = profile::g->patches[i];
+    if (!(patch.flags & profile::kPatchGpuRestore)) continue;
+    for (uint32_t w = 0; w < patch.word_count; ++w) {
+      uint64_t address = patch.address + 4ull * w;
+      auto* p = reinterpret_cast<uint32_t*>(address);
+      if (!vm::range_in_guest(address, 4) || (*p != patch.words[w] && *p != patch.restore[w])) {
+        logf("ikernel: target patch %u does not match the cache: the window server stays on the CPU", i);
+        return;
+      }
     }
   }
-  for (const Word& w : kWords)
-    if (*reinterpret_cast<uint32_t*>(w.addr) != w.original && !vm::write_code(w.addr, &w.original, 4))
-      fatal("cache code at %#llx: %s", (unsigned long long)w.addr, strerror(errno));
+  for (uint32_t i = 0; i < profile::g->patch_count; ++i) {
+    const auto& patch = profile::g->patches[i];
+    if (!(patch.flags & profile::kPatchGpuRestore)) continue;
+    for (uint32_t w = 0; w < patch.word_count; ++w) {
+      uint64_t address = patch.address + 4ull * w;
+      if (*reinterpret_cast<uint32_t*>(address) != patch.restore[w] &&
+          !vm::write_code(address, &patch.restore[w], 4))
+        fatal("cache code at %#llx: %s", (unsigned long long)address, strerror(errno));
+    }
+  }
 }
 
 constexpr uint32_t kSvcInsn = 0xD4001001u;           // svc #0x80
@@ -337,7 +352,7 @@ void patch_shared_cache_fast_svc() {
     memcpy(&info, reinterpret_cast<const void*>(base + images[0] + idx * sizeof info), sizeof info);
     const char* name = reinterpret_cast<const char*>(base + info.path_offset);
     bool do_svc = (strcmp(name, "/usr/lib/system/libsystem_kernel.dylib") == 0 ||
-                   strcmp(name, "/usr/lib/dyld") == 0);
+                   strcmp(name, profile::str(profile::kDyldPath)) == 0);
     bool do_tpidr = do_svc ||
                     strcmp(name, "/usr/lib/system/libsystem_malloc.dylib") == 0 ||
                     strcmp(name, "/usr/lib/system/libdispatch.dylib") == 0 ||
@@ -441,11 +456,11 @@ void map_shared_cache(const char* guest_dir) {
   DIR* d = opendir(host);
   if (!d) fatal("cache dir %s: %s", host, strerror(errno));
   char main_path[path::kMax];
-  snprintf(main_path, sizeof main_path, "%s/dyld_shared_cache_arm64e", host);
+  snprintf(main_path, sizeof main_path, "%s/%s", host, profile::str(profile::kCacheBasename));
   map_cache_file(main_path, true);
   if (!g_cache.base) fatal("no shared cache at %s", main_path);
   while (dirent* e = readdir(d)) {
-    if (!is_cache_file(e->d_name) || strcmp(e->d_name, "dyld_shared_cache_arm64e") == 0) continue;
+    if (!is_cache_file(e->d_name) || strcmp(e->d_name, profile::str(profile::kCacheBasename)) == 0) continue;
     char p[path::kMax];
     snprintf(p, sizeof p, "%s/%s", host, e->d_name);
     map_cache_file(p, false);
@@ -498,8 +513,10 @@ void reset_and_map_shared_cache(const char* guest_dir) {
   if (g_cache_ready && !vm::ro_cache_dirty() && strcmp(guest_dir, g_cache_dir) == 0) {
     vm::reset_keeping(g_ro_ranges, g_nro_ranges);
     g_nknown = 0;
-    register_file(g_cache.dev, g_cache.ino,
-                  "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+    char cache_path[path::kMax];
+    snprintf(cache_path, sizeof cache_path, "%s/%s", profile::str(profile::kCryptexCachePath),
+             profile::str(profile::kCacheBasename));
+    register_file(g_cache.dev, g_cache.ino, cache_path);
     for (int f = 0; f < g_nwr_files; ++f) {
       int fd = open(g_wr_files[f], O_RDONLY | O_CLOEXEC);
       if (fd < 0) fatal("open %s: %s", g_wr_files[f], strerror(errno));

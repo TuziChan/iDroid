@@ -47,9 +47,11 @@ from Apple's servers onto the device. Website: [idroid.run](https://idroid.run/)
   work with a device, `adb`. The scripts find the SDK in `ANDROID_HOME` and the NDK in
   `ANDROID_NDK`, and talk to the device named by `ANDROID_SERIAL` (default
   `emulator-5554`). Hardware rendering needs more ([gpu/README.md](gpu/README.md)).
-- The firmware: the IPSW of iOS 27.2.1 (24B156) for iPhone14,7. The app downloads the
-  parts of it that it uses from Apple's servers. It is Apple's software, under Apple's
-  license; complying with that license is up to you.
+- The verified firmware is the IPSW of iOS 27.2.1 (24B156) for iPhone14,7. The app downloads
+  the parts of it that it uses from Apple's servers. It is Apple's software, under Apple's
+  license; complying with that license is up to you. Firmware and virtual-device definitions
+  live in `firmware/targets/`; another iPhone/iPadOS target needs its own verified manifest,
+  DeviceTree, shared-cache UUID and ABI patches (it is not enabled by a model-name switch).
 
 ## Getting started
 
@@ -57,7 +59,9 @@ Download the latest `iDroid-*.apk` from [Releases](https://github.com/tiann/iDro
 (built with hardware rendering), install it and open it. Until the device is set up, the
 app opens a first-run guide (`SetupActivity`) that:
 
-1. checks the processor, kernel, memory and free storage, and probes the GPU;
+1. checks the processor, kernel, memory and free storage, and probes the GPU. CPU/Linux
+   capabilities come from the native host report (`HostCapabilities`), shared with ikernel's
+   `AT_HWCAP`/`uname` probe rather than parsed separately from `/proc/cpuinfo`;
 2. has the user lift Android's limit on an app's child processes ("phantom processes": 32
    by default, a boot has hundreds; Developer options from Android 13, ADB on 12) and
    allow background running;
@@ -98,7 +102,7 @@ iOS and the app. Where the app has no root yet, it puts a firmware staged by han
 the app: the System volume is copied from `/data/local/tmp/idroid/root` (the app is
 debuggable, so `run-as` can write its data directory) and a new Data volume is made from
 `work/rootfs/private/var`. Every run writes the IOKit registry from
-`work/fw/dt/d27ap.dtree` and brings the Data volume's preparation (`fwprep data`) up to
+`work/fw/dt/d27ap.dtree` (or `IDROID_DEVICE_TREE` for another target) and brings the Data volume's preparation (`fwprep data`) up to
 date. It also lifts the child-process limit with `device_config`; that setting is the
 device's and stays.
 `demo.sh` leaves `files/setup-by-script` beside the root, and the app then boots without
@@ -110,7 +114,7 @@ Some scripts also read the firmware on the computer, under `work/` (git-ignored)
 | Path | What | Used by |
 | --- | --- | --- |
 | `work/fw/24B156-iPhone14,7/…/dyld_shared_cache_arm64e*` | the shared cache as it is in the IPSW | `scripts/sym.sh`, `scripts/build-gpu.sh` |
-| `work/cache/24B156/` | the prepared cache: `build/host/fwprep cache -from CACHE_DIR work/cache/24B156` (`scripts/build-fwprep.sh host` builds it) | `fwprep cache -patch-only` |
+| `work/cache/24B156/` | the prepared cache: `build/host/fwprep cache -target firmware/targets/ios27-24b156-iphone14,7.json -from CACHE_DIR work/cache/24B156` (`scripts/build-fwprep.sh host` builds it) | `fwprep cache -target TARGET.json -patch-only` |
 | `work/fw/dt/d27ap.dtree` | the phone's device tree | `scripts/boot.sh`, `scripts/demo.sh` |
 | `work/rootfs/` | the root file system, unpacked | `scripts/demo.sh` with a staged root |
 
@@ -163,6 +167,7 @@ iOS's log: `adb shell run-as dev.idroid.panel cat files/ikernel.log`.
 scripts/build-guest.sh      # tests/guest -> build/guest (needs the iOS SDK)
 scripts/run.sh --log missing /usr/local/bin/foundation   # one guest program under ikernel
 scripts/test-guest.sh       # every self-checking test, guest and host side
+scripts/test-profiles.sh    # target/profile/registry/protocol tests on the build machine
 scripts/test-audio.sh       # boots iOS, plays a tone in it, and listens for it on the audio link
 scripts/boot.sh [options]   # boots iOS as adb's shell user, outside the app
 scripts/sym.sh 0x18053efd8  # guest address -> symbol in the firmware's cache
@@ -178,6 +183,20 @@ tests run on it, beside the app's system and without ending it:
 IDROID_TARGET=app scripts/run.sh /usr/local/bin/foundation
 IDROID_TARGET=app scripts/test-guest.sh
 ```
+
+`IDROID_TARGET_MANIFEST` selects the firmware/device JSON independently of that location;
+`IDROID_DEVICE_TREE` selects its DeviceTree for a development boot. The app uses its bundled
+baseline manifest, or `files/target.json` for development. `fwprep profile` turns the manifest
+into `System/Library/Caches/idroid/guest-profile.bin`, which ikernel reads at startup. The app
+regenerates it on upgrades and refuses to mix a root with a different target. Development
+scripts install it through `scripts/install-profile.sh`; tests running beside a live system
+instead use `fwprep profile -check-root`, which verifies the existing profile and cache UUID
+without changing shared files. The profile contains the guest OS/device identity, panel mode, dyld/cryptex paths, guarded code patches
+and the shared-cache UUID; `fwprep cache` refuses a cache from another target. The manifest's
+`abi.ioKitLayout` gates the private SwapEnd/IOSurface/IOGPU contracts (`ios27-iphone-v1` is
+implemented); unknown layouts are rejected rather than run with another firmware's offsets.
+iOS and iPadOS arm64e targets with the supported Darwin 27/dyld ABI share this path; macOS is
+not covered.
 
 There this build's `ikernel` is put into the app's `files/dev` and run from it, with a
 scratch directory of its own (`run-as` may execute the app's files, which the app itself
@@ -195,6 +214,8 @@ where logs are within reach and any `ikernel` option can be given:
 | `--probe ADDR[:HITS[:REG:OFF]]`, `--poke ADDR=INSN` | log registers at a guest address; patch an instruction |
 | `--panel-port N` | the panel link's port (0: none) |
 | `--scratch DIR` | where this run keeps its own state (the shared arena), for a guest run beside a booted system on the same root |
+| `--host-check` | print the Android/Linux CPU, kernel, page-size and display/audio capability report and exit; it does not boot a guest |
+| `--host-backend NAME` | select a statically linked host I/O backend (`android-loopback` by default); panel/input/audio calls in `hostlink` delegate to it |
 | `--gpu SOCKET`, `--gpu-not PROG`, `--gpu-record FILE` | hardware rendering: the GPU's host to carry Metal out ([gpu/README.md](gpu/README.md)); programs that get no GPU; answers from a device's record with no host |
 | `--refresh HZ` | the panel's refresh rate (60): how often Core Animation draws at most, and what the app asks this phone's screen for |
 
@@ -259,15 +280,18 @@ files themselves live in the root directory. It also switches the lock screen of
 
 `tools/fwprep` is the one place each step of the firmware's preparation is written: the
 app's install and the scripts run the same code. A new patch of the shared cache's code
-goes into `codePatches` in `tools/fwprep/cache.go`; `fwprep cache -patch-only DIR` adds it
-to a cache prepared before (`work/cache/24B156`, or a device's
-`private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld`).
+goes into the selected target's `abi.patches` in `firmware/targets/`; each entry carries its
+address, original instructions, replacement and GPU-mode restore words. `fwprep cache -target
+TARGET.json -patch-only DIR` adds it to a cache prepared before, after checking the cache UUID
+and instruction guards. Generic instruction rewrites stay in `tools/fwprep/cache.go`.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `kernel/` | `ikernel` (C++20, static, Android arm64) |
+| `kernel/guest_profile*`, `iokit_abi.h`, `host_backend*` | the checked target wire profile, private IOKit layouts and selectable host I/O backend |
+| `firmware/targets/` | versioned firmware/device manifests shared by the app, fwprep and ikernel |
 | `kernel/entry.S`, `signals.cpp` | entering guest code; the signal path (x18 and TPIDR_EL0 switching) |
 | `kernel/loader.cpp`, `commpage.cpp` | shared cache, dyld, executable, initial stack, commpages |
 | `kernel/trap.cpp`, `bsd*.cpp`, `mach.cpp` | trap dispatch; BSD calls, sysctl, proc_info; Mach traps |

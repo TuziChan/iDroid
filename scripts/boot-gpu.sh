@@ -17,6 +17,9 @@
 #   DISPLAY_LINK=0  frames over the panel link alone
 set -eu
 . "$(dirname "$0")/../gpu/env.sh"
+cd "$REPO"
+. scripts/target.sh
+scripts/build-fwprep.sh host
 : "${ANDROID_SERIAL:?the device to boot on}"
 D=/data/local/tmp/idroid
 M=$GPU_DEV
@@ -67,9 +70,10 @@ P=$(pm path dev.idroid.panel | sed -n 's/^package://p' | head -1)
 exec run-as dev.idroid.panel "${P%/base.apk}/lib/arm64/libidroidrelay.so" "$1"
 RELAY
     adb push -q "$TMP/relay.sh" $M/relay.sh
-    DLINK="--display 'sh $M/relay.sh'"
+    DLINK="--display 'sh $M/relay.sh' --mode $(target_value panelMode)"
 fi
 adb push -q "$REPO/build/android/ikernel" $D/ikernel
+scripts/install-profile.sh
 if [ -n "$GPU" ]; then
     adb shell "mkdir -p $B/_CodeSignature"
     adb push -q "$GPU_OUT/host/bin/gpu-host" "$GPU_OUT/host/bin/reims-vgpu-compile" $M/bin/
@@ -81,5 +85,6 @@ if [ -n "$GPU" ]; then
       i=0; until grep -q 'listening on' host.log 2>/dev/null || [ \$i -ge 100 ]; do sleep 0.1; i=\$((i+1)); done; \
       grep -q 'listening on' host.log || { echo 'the host did not start'; cat host.log; exit 1; }"
 fi
-adb shell "cd $D && (${IKERNEL_ENV:-} setsid ./ikernel --root root $GPU $* /sbin/launchd > boot.log 2>&1 < /dev/null &)"
+BOOT_PROGRAM=$(target_value bootProgram)
+adb shell "cd $D && (${IKERNEL_ENV:-} setsid ./ikernel --root root $GPU $* $BOOT_PROGRAM > boot.log 2>&1 < /dev/null &)"
 echo "booting ${GPU:+with the GPU}"

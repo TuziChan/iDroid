@@ -2,6 +2,7 @@
 
 #include "signals.h"
 #include "hostlink.h"
+#include "host_backend.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -373,7 +374,7 @@ void* audio_main(void* arg) {
 
 }  // namespace
 
-int audio_open(bool cloexec) {
+int android_audio_open(bool cloexec) {
   // Records, so that a write is taken whole or not at all.
   int pair[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0) return -1;
@@ -394,7 +395,7 @@ int audio_open(bool cloexec) {
   return pair[1];
 }
 
-void start() {
+void android_start() {
   if (g_port <= 0 || g_started.exchange(true)) return;
   pthread_t t;
   pthread_attr_t attr;
@@ -404,23 +405,23 @@ void start() {
   pthread_attr_destroy(&attr);
 }
 
-void set_input_sink(InputSink sink) { g_sink.store(sink); }
+void android_set_input_sink(InputSink sink) { g_sink.store(sink); }
 
-void power(bool on) {
+void android_power(bool on) {
   pthread_mutex_lock(&g_lock);
   g_power = on;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
 }
 
-void set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
+void android_set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
   g_scanout_lock.store(lock);
   g_scanout_unlock.store(unlock);
 }
 
-void changed(bool shown_by_host) {
+void android_changed(bool shown_by_host) {
   if (g_port <= 0) return;
-  start();
+  android_start();
   pthread_mutex_lock(&g_lock);
   ++g_changes;
   if (shown_by_host) ++g_host_changes;
@@ -428,4 +429,27 @@ void changed(bool shown_by_host) {
   pthread_mutex_unlock(&g_lock);
 }
 
+}  // namespace idroid::hostlink
+
+namespace idroid::host {
+const Backend android_loopback_backend = {
+    "android-loopback",
+    hostlink::android_start,
+    hostlink::android_set_input_sink,
+    hostlink::android_power,
+    hostlink::android_set_scanout,
+    hostlink::android_changed,
+    hostlink::android_audio_open,
+};
+}
+
+namespace idroid::hostlink {
+int audio_open(bool cloexec) { return host::active_backend().audio_open(cloexec); }
+void start() { host::active_backend().start(); }
+void set_input_sink(InputSink sink) { host::active_backend().set_input_sink(sink); }
+void power(bool on) { host::active_backend().power(on); }
+void set_scanout(bool (*lock)(Picture*), void (*unlock)()) {
+  host::active_backend().set_scanout(lock, unlock);
+}
+void changed(bool shown_by_host) { host::active_backend().changed(shown_by_host); }
 }  // namespace idroid::hostlink

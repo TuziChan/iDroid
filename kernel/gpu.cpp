@@ -95,6 +95,7 @@ constexpr int kMaxKept = 16;
 char g_kept[kMaxKept][64];
 int g_nkept = 0;
 Record g_record;
+uint64_t g_host_features = 0;
 std::vector<uint8_t> g_info;  // the device info, then the video caps
 
 // ---- contexts ------------------------------------------------------------------------------------
@@ -225,7 +226,8 @@ bool exchange(int fd, const gpulink::Request& rq, const void* struct_in, gpulink
   bool ok = n >= static_cast<ssize_t>(sizeof rp);
   if (ok) {
     memcpy(&rp, packet.data(), sizeof rp);
-    ok = sizeof rp + rp.struct_out_size == static_cast<size_t>(n) && rp.scalars_out <= gpulink::kScalars;
+    ok = gpulink::compatible(rp) && sizeof rp + rp.struct_out_size == static_cast<size_t>(n) &&
+         rp.scalars_out <= gpulink::kScalars;
   }
   if (ok) bytes.assign(packet.begin() + sizeof rp, packet.begin() + n);
   if (ok && passed) *passed = got;
@@ -250,6 +252,8 @@ int take_connection(uint32_t* generation) {
   }
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
+  rq.abi_version = gpulink::kAbiVersion;
+  rq.header_size = sizeof rq;
   rq.op = g_client ? gpulink::kAttach : gpulink::kOpen;
   rq.client = g_client;
   rq.key = g_key;
@@ -310,6 +314,8 @@ GonePorts* g_gone = nullptr;
 int32_t plain_call(int fd, gpulink::Op op, std::initializer_list<uint64_t> in, uint64_t* out0 = nullptr) {
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
+  rq.abi_version = gpulink::kAbiVersion;
+  rq.header_size = sizeof rq;
   rq.op = op;
   for (uint64_t v : in) rq.in[rq.scalars_in++] = v;
   gpulink::Reply rp{};
@@ -368,6 +374,8 @@ int32_t host_method(uint32_t selector, const std::vector<uint64_t>& in, const st
   if (fd < 0) return kIOReturnNotReady;
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
+  rq.abi_version = gpulink::kAbiVersion;
+  rq.header_size = sizeof rq;
   rq.op = op;
   rq.selector = selector;
   rq.scalars_in = static_cast<uint32_t>(in.size());
@@ -444,10 +452,17 @@ bool use_host(const char* socket_path) {
   }
   gpulink::Request rq{};
   rq.magic = gpulink::kMagic;
+  rq.abi_version = gpulink::kAbiVersion;
+  rq.header_size = sizeof rq;
   rq.op = gpulink::kHello;
   gpulink::Reply rp{};
   std::vector<uint8_t> bytes;
   const bool ok = exchange(fd, rq, nullptr, rp, bytes) && rp.result == 0 && adopt(socket_path, bytes);
+  if (ok) {
+    g_host_features = rp.features;
+    ILOG(kLoad, "GPU link ABI %u, features %#llx", gpulink::kAbiVersion,
+         static_cast<unsigned long long>(g_host_features));
+  }
   ::close(fd);
   if (!ok) {
     logf("ikernel: --gpu %s: the host gave no device", socket_path);
@@ -775,6 +790,8 @@ bool surface_ram(int* fd, uint64_t* size) {
     if (link >= 0) {
       gpulink::Request rq{};
       rq.magic = gpulink::kMagic;
+      rq.abi_version = gpulink::kAbiVersion;
+      rq.header_size = sizeof rq;
       rq.op = gpulink::kSurfaceRam;
       gpulink::Reply rp{};
       std::vector<uint8_t> bytes;

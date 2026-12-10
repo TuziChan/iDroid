@@ -99,21 +99,23 @@ public final class DownloadService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.notification_channel),
                 NotificationManager.IMPORTANCE_LOW));
         FirmwareDownload.Status s = FirmwareDownload.status;
+        long total = GuestTarget.get(this).total();
         boolean install = installing != null;
         String text;
         int permille;
         if (install) {
             FirmwareInstall.Status i = FirmwareInstall.status;
-            permille = (int) (i.done * 1000 / FirmwareInstall.TOTAL);
+            long installTotal = GuestTarget.get(this).installTotal();
+            permille = (int) (i.done * 1000 / installTotal);
             text = SetupActivity.installStep(this) + " · " + permille / 10 + " %";
             if (i.rate > 0)
-                text += " · " + getString(R.string.time_left, Setup.duration(this, (long) ((FirmwareInstall.TOTAL - i.done) / i.rate)));
+                text += " · " + getString(R.string.time_left, Setup.duration(this, (long) ((installTotal - i.done) / i.rate)));
         } else {
-            permille = (int) (s.done * 1000 / FirmwareDownload.TOTAL);
-            text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.TOTAL));
+            permille = (int) (s.done * 1000 / total);
+            text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.TOTAL - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),

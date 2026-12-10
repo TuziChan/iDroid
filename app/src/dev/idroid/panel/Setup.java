@@ -13,11 +13,8 @@ import android.system.Os;
 
 import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 
 /**
@@ -36,11 +33,7 @@ final class Setup {
     static final long STORAGE_NEEDED = 50_000_000_000L;
     /** Less memory than an 8 GB device reports (part of it is the kernel's and the GPU's). */
     static final long MEMORY_RECOMMENDED = 7L << 30;
-    /** The processor's features ikernel needs (README): LSE atomics. */
-    private static final String[] CPU_REQUIRED = {"atomics"};
-    /** Those it can do without: rewritten in the shared cache, the rest done in software. */
-    private static final String[] CPU_EMULATED = {"lrcpc", "jscvt", "paca", "pacg"};
-
+    /** CPU features are probed by the same native code ikernel uses. */
     private Setup() { }
 
     private static SharedPreferences prefs(Context c) {
@@ -91,37 +84,15 @@ final class Setup {
         boolean arm64 = false;
         for (String abi : Build.SUPPORTED_64_BIT_ABIS) arm64 |= abi.equals("arm64-v8a");
         if (!arm64) return new CpuCheck("", null, true);
-        List<String> have = new ArrayList<>();
-        try (BufferedReader r = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
-            for (String line; (line = r.readLine()) != null; ) {
-                if (!line.startsWith("Features")) continue;
-                for (String f : line.substring(line.indexOf(':') + 1).trim().split("\\s+")) have.add(f);
-                break;
-            }
-        } catch (IOException e) {
-            return new CpuCheck(null, null, true);  // not to be told: do not stand in the way
-        }
-        if (have.isEmpty()) return new CpuCheck(null, null, true);
-        return new CpuCheck(missingFeatures(have, CPU_REQUIRED), missingFeatures(have, CPU_EMULATED),
-                have.contains("paca"));
-    }
-
-    private static String missingFeatures(List<String> have, String[] features) {
-        StringBuilder missing = new StringBuilder();
-        for (String f : features)
-            if (!have.contains(f)) missing.append(missing.length() > 0 ? ", " : "").append(f);
-        return missing.length() > 0 ? missing.toString() : null;
+        HostCapabilities.Report report = HostCapabilities.get();
+        return new CpuCheck(report.get("missing_required"), report.get("emulated"),
+                !"0".equals(report.get("pauth")));
     }
 
     static String kernelRelease() {
         return Os.uname().release;
     }
 
-    /**
-     * The Linux release ikernel needs, as 5.x: 5.13 where the processor has pointer
-     * authentication (PR_PAC_SET_ENABLED_KEYS turns its keys off), 5.10 otherwise: what else
-     * ikernel uses is older (pidfd_getfd, 5.6, with a fallback). Not tried below 6.1.
-     */
     static int kernelMinor(boolean pauth) {
         return pauth ? 13 : 10;
     }

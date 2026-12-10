@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "gpu.h"
+#include "iokit_abi.h"
 #include "ipc.h"
 #include "log.h"
 #include "path.h"
@@ -255,7 +256,8 @@ void drop_global(uint32_t id) {
 // plane (at least one).
 void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& out) {
   uint32_t n = p.plane_count ? p.plane_count : 1;
-  out.assign(0x88 + n * 0x98ull, 0);
+  const auto& layout = iokit_abi::surface_reply();
+  out.assign(layout.header_size + n * layout.plane_size, 0);
   uint8_t* b = out.data();
   auto u64 = [&](size_t off, uint64_t v) { memcpy(b + off, &v, 8); };
   auto u32 = [&](size_t off, uint32_t v) { memcpy(b + off, &v, 4); };
@@ -263,21 +265,21 @@ void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& ou
   u64(0x00, l.addr + kStatePage);
   u64(0x08, l.addr);
   u64(0x10, l.addr + kState2);
-  u32(0x18, id);
-  u64(0x20, p.alloc_size);
-  u64(0x28, p.width);
-  u64(0x30, p.height);
-  u64(0x38, p.bytes_per_row);
+  u32(layout.id, id);
+  u64(layout.alloc_size, p.alloc_size);
+  u64(layout.width, p.width);
+  u64(layout.height, p.height);
+  u64(layout.bytes_per_row, p.bytes_per_row);
   u64(0x40, 0);  // offset
-  u32(0x48, p.pixel_format);
-  u32(0x58, p.plane_count);
-  u16(0x60, p.bytes_per_element);
-  b[0x62] = p.element_width;
-  b[0x63] = p.element_height;
-  u32(0x64, p.cache_mode);
-  u64(0x78, 0x100001000ull + id);  // trace id
+  u32(layout.pixel_format, p.pixel_format);
+  u32(layout.plane_count, p.plane_count);
+  u16(layout.bytes_per_element, p.bytes_per_element);
+  b[layout.element_size] = p.element_width;
+  b[layout.element_size + 1] = p.element_height;
+  u32(layout.cache_mode, p.cache_mode);
+  u64(layout.trace_id, 0x100001000ull + id);  // trace id
   for (uint32_t i = 0; i < p.plane_count; ++i) {
-    size_t o = 0x88 + i * 0x98ull;
+    size_t o = layout.header_size + i * layout.plane_size;
     const Plane& pl = p.planes[i];
     u64(o + 0x00, pl.width);
     u64(o + 0x08, pl.height);
