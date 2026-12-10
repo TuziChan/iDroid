@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.content.Context;
@@ -46,7 +48,7 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
-        GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer
+        GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         cmd.addAll(Gpu.start(c, home));  // hardware rendering, where the GPU's host starts
         cmd.addAll(lines(new File(home, "ikernel.args")));
         java.util.List<String> program = lines(new File(home, "ikernel.run"));

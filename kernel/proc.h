@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Guest processes: one host process each. The process table lives in the shared arena;
 // guest pids are this kernel's own (launchd is 1), mapped to host pids.
 #pragma once
@@ -56,9 +58,9 @@ struct Cred {
 // The calling thread's: the process's, unless the thread has assumed another identity
 // (settid, pthread_setugid_np), which then is what it acts as.
 Cred& cred();
-// settid: the calling thread takes uid/gid as its identity, or with both 0xffffffff goes
-// back to the process's. Errno-style result: 0, or EPERM (not the superuser, already
-// assuming one, or nothing to go back from).
+inline constexpr uint32_t kAuthIdNone = UINT32_MAX - 100;  // Darwin KAUTH_UID_NONE / KAUTH_GID_NONE
+// settid: the calling thread takes uid/gid as its identity, or goes back to the
+// process's when uid is kAuthIdNone. Returns 0 or a Darwin errno.
 int assume_identity(uint32_t uid, uint32_t gid);
 // --guest-env KEY=VALUE: added to the environment of every program spawned or exec'd
 // (debugging: OS_ACTIVITY_DT_MODE=1 sends os_log to stderr, which the trap log shows).
@@ -73,6 +75,9 @@ uint32_t persona_of_pid(int32_t pid);
 // Whether a sandbox profile has been applied to a process (at spawn, or by itself).
 void set_sandboxed();
 bool sandboxed(int32_t pid);
+// The sandbox data container path of a process (empty if uncontainerized).
+void set_container(int32_t pid, const char* path);
+bool container_of_pid(int32_t pid, char* out, size_t cap);
 // Another process's credentials (false: no such process).
 bool cred_of_pid(int32_t pid, Cred* out);
 trap::Sys suspend_resume(int32_t pid, bool suspend);

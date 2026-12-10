@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 # Builds the guest test programs (arm64e, iOS SDK) into build/guest.
 set -e
 cd "$(dirname "$0")/.."
@@ -8,8 +10,10 @@ for src in tests/guest/*.c tests/guest/*.m; do
   name=$(basename "${src%.*}")
   extra=
   case "$name" in
+    surfaceport) extra="-framework CoreFoundation -framework IOSurface" ;;
     metaldev) extra="-framework Metal" ;;
     tone) extra="-framework AVFAudio" ;;
+    surfacetiles) extra="-framework IOSurface" ;;
     atxwrite) extra="-framework CoreGraphics -framework ImageIO -framework IOSurface" ;;
     metaltri|metalsurf|metalblur|metalfetch)
       # Their shaders (metaltri's), compiled here and carried in the binary.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #include "darwin.h"
 
 #include <fcntl.h>
@@ -34,8 +36,8 @@ int err(int e) {
     case EDESTADDRREQ: return 39;
     case EMSGSIZE: return 40;
     case EPROTOTYPE: return 41;
-    case ENOPROTOOPT: return 42;
-    case EPROTONOSUPPORT: return 43;
+    case ENOPROTOOPT: return ENOPROTOOPT_;
+    case EPROTONOSUPPORT: return EPROTONOSUPPORT_;
     case ESOCKTNOSUPPORT: return 44;
     case EOPNOTSUPP: return ENOTSUP_;
     case EPFNOSUPPORT: return 46;
