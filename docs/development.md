@@ -12,6 +12,7 @@ For GPU development boot, GPU tests, frame-rate measurement, and `gpu-host` debu
 scripts/build-guest.sh      # tests/guest -> build/guest (needs the iOS SDK)
 scripts/run.sh --log missing /usr/local/bin/foundation   # run one guest program under ikernel
 scripts/test-guest.sh       # run all self-checking guest and host tests
+scripts/test-abi.sh         # compare ikernel's answers with XNU's (tests/abi/README.md)
 scripts/test-audio.sh       # boot iOS, play a tone inside iOS, verify it on the audio link
 scripts/boot.sh [options]   # boot iOS as adb's shell user, outside the app (boot.sh stop to end)
 scripts/sym.sh 0x18053efd8  # resolve a guest address in the firmware's shared cache
@@ -20,13 +21,19 @@ scripts/sym.sh 0x18053efd8  # resolve a guest address in the firmware's shared c
 ## Device targets (`IDROID_TARGET`)
 
 Two locations on a device can hold the firmware, selected via `IDROID_TARGET`
-(`scripts/device.sh`):
+(`scripts/device.sh`); a third, `local`, takes no device at all:
 
 - **`shell` (default):** `/data/local/tmp/idroid`, run as `adb`'s shell user. Logs go to
   `/data/local/tmp/idroid/boot.log` and any `ikernel` option can be passed directly to
   `scripts/boot.sh`.
 - **`app`:** the Android app's own data directory (`/data/user/0/dev.idroid.panel/files`),
   accessed as the app's user via `run-as dev.idroid.panel`.
+
+- **`local`:** this machine, which must be arm64 Linux (5.13 or later; 5.10 where the
+  processor has no PAuth), with no device and no `adb`. `ikernel` is a static binary that
+  needs only the Linux kernel, so the Android build (`build/android/ikernel`) runs there as
+  it is. The firmware lives in `work/local/root` (or `$IDROID_LOCAL_DIR/root`). See
+  [Running without a device](#running-without-a-device-idroid_targetlocal).
 
 Both physical arm64 phones and the arm64 Android emulator work (the emulator renders on the
 CPU).
@@ -44,6 +51,26 @@ Under `IDROID_TARGET=app`, your newly built `ikernel` is pushed to the app's `fi
 and executed from there with its own `--scratch` directory (`run-as` is permitted to execute
 files in the app's data directory even though the app process itself cannot), so testing a
 kernel change requires no APK rebuild.
+
+### Running without a device (`IDROID_TARGET=local`)
+
+On an arm64 Linux machine (a server, a CI runner) the guest tests run directly:
+
+```sh
+scripts/build-fwprep.sh host
+build/host/fwprep install -firmware DIR -root work/local/root -ikernel build/android/ikernel
+IDROID_TARGET=local scripts/run.sh /usr/local/bin/foundation
+IDROID_TARGET=local scripts/test-guest.sh
+```
+
+- `run.sh`, `test-guest.sh`, `test-host.sh` and `prepare-data.sh` support it. Booting the full
+  system, the app and the GPU scripts still take a device.
+- The NDK has no arm64 Linux host build and the guest tests need the iOS SDK, so
+  `build/android/ikernel`, `build/guest/` and `build/host/locktest` are usually built on
+  another machine and copied over; the scripts run them as they are. `fwprep` is built on
+  the machine itself (Go and a C compiler).
+- `run.sh` first ends the processes still running `work/local/ikernel` from an earlier run;
+  nothing else of the user's is touched.
 
 ### Configuring and inspecting the app's boot
 
@@ -78,10 +105,18 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 
 **Panel link (port `27042`):** served by `backboardd` once it starts (roughly 20 seconds
 into a boot; connecting earlier hangs waiting for the listener). Serves multiple clients at
-once, including the Android app and `tools/panel.py`:
+once, including the Android app and `tools/panel.py`. In the app, when another program has
+ports `27042`/`27043` at boot (or `ikernel.args` sets `--panel-port`), the app records the
+active port in `files/panel.port` for the phone or `files/watch/panel.port` for the watch
+(absent for the usual port `27042`).
 
 ```sh
 adb forward tcp:27042 tcp:27042
+tools/panel.py swipe 0.5 0.995 0.5 0.3 shot home.png
+
+# When relocated in the app (keep local port 27042, forward to the recorded device port):
+PORT=$(adb shell run-as dev.idroid.panel cat files/panel.port)  # or files/watch/panel.port
+adb forward tcp:27042 tcp:$PORT
 tools/panel.py swipe 0.5 0.995 0.5 0.3 shot home.png
 ```
 
@@ -89,10 +124,15 @@ Use `scripts/panel.sh` when targeting a second device via `ANDROID_SERIAL` on a 
 local port (`PANEL_PORT`, default `27142`).
 
 **Audio link (port `27043`):** streams 16-bit stereo 48 kHz PCM from `/dev/idroid-audio`
-whenever iOS plays sound:
+whenever iOS plays sound (when the app relocates the panel link to `PORT`, the audio link
+uses `PORT + 1`):
 
 ```sh
 adb forward tcp:27043 tcp:27043
+tools/panel.py listen out.wav 10
+
+# When relocated in the app (keep local port 27043, forward to PORT + 1):
+adb forward tcp:27043 tcp:$((PORT + 1))
 tools/panel.py listen out.wav 10
 ```
 
