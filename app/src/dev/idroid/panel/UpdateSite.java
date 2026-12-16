@@ -74,4 +74,12 @@ final class UpdateSite {
     static boolean isPage(String link, String tag) {
         return link != null && link.equals(page(tag));
     }
+
+    /** The digest in the file the workflow puts beside a pre-release build (sha256sum's line: the hex, spaces, the name); null where there is none. */
+    static String digestOf(String beside) {
+        if (beside == null) return null;
+        String hex = beside.trim();
+        int end = hex.indexOf(' ');
+        return UpdateAsset.digest("sha256:" + (end < 0 ? hex : hex.substring(0, end)));
+    }
 }

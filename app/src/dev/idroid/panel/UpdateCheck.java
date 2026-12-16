@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -29,8 +31,10 @@ import java.util.Locale;
  * New versions of the app: the project's latest release on GitHub (drafts and pre-releases
  * are not "latest"), compared with this one's version name. At a start (onLaunch) a newer one
  * is offered in a dialog, unless the user put it off (a day) or skipped it; the settings'
- * check (SettingsActivity) offers it always. The download is the release's APK, in the
- * browser: Android installs it over this one (same signing key).
+ * check (SettingsActivity) offers it always. Its APK is downloaded in the app
+ * (UpdateDownload), which Android then installs over this one (UpdateActivity; same signing
+ * key). Where that cannot be (the release has no APK, or the firmware's download or install
+ * has the service), the browser has it, as every download had.
  *
  * With beta builds on (the settings' switch), the pre-release "beta" is asked as well: the
  * latest main, built at every change to it (.github/workflows/apk.yml), its version in
@@ -47,7 +51,7 @@ final class UpdateCheck {
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/";
     static final String BETA_TAG = UpdateSite.BETA_TAG;  // the pre-release apk.yml keeps at the latest beta build
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until",
-            BETA = "beta";
+            BETA = "beta", FEED_ETAG = "feed-etag";
     private static final long LATER_FOR = 24 * 3600 * 1000L;
     private static boolean launched;  // one check a process (a start of the app)
     // A start's offer not answered yet, and the activity to show it on: an activity made anew
@@ -57,17 +61,21 @@ final class UpdateCheck {
 
     /**
      * A release: its version ("0.3", no "v"; a beta build's as scripts/build-apk.sh names it,
-     * "0.3-2-gabc1234"), notes for this language, and where to get it.
+     * "0.3-2-gabc1234"), notes for this language, and where to get it: `download` is the
+     * APK's address in the browser (the page's where the release has none), `apk` what is
+     * downloaded in the app.
      */
     static final class Release {
         final String version, name, notes, download, page;
+        final UpdateAsset apk;  // null where the release has no APK to ask for
         final boolean beta;
 
-        Release(String version, String name, String notes, String download, String page, boolean beta) {
+        Release(String version, String name, String notes, String download, UpdateAsset apk, String page, boolean beta) {
             this.version = version;
             this.name = name;
             this.notes = notes;
             this.download = download;
+            this.apk = apk;
             this.page = page;
             this.beta = beta;
         }
@@ -89,6 +97,10 @@ final class UpdateCheck {
         }
         launched = true;
         final Context app = a.getApplicationContext();
+        // What a download left: of versions gone by it goes, one to install is said again. And
+        // then GitHub is not asked: what waits is what is offered, and its limit of checks an
+        // hour is spared.
+        if (UpdateDownload.sweep(app) != null) return;
         check(app, (newer, error) -> {
             if (newer == null) return;
             SharedPreferences p = prefs(app);
@@ -155,7 +167,8 @@ final class UpdateCheck {
      * redirects, its notes, where it is newer, from the feed. A pre-release build by the
      * feed's entry of its tag, whose title has its version: the feed is asked again each time,
      * for it changes with every build, and a 304 says it is the one read before, of which what
-     * was kept serves.
+     * was kept serves. The APK is had by the name the workflow gives it, its size said by the
+     * download itself; a pre-release's digest by the file the workflow puts beside it.
      */
     private static Release site(Context c, String current, boolean chinese, boolean beta) throws IOException {
         String tag = UpdateSite.tagOf(redirect(UpdateSite.latest(), current));
@@ -163,64 +176,48 @@ final class UpdateCheck {
         if (version == null || version.isEmpty()) throw new IOException("the latest release is not named");
         Release newer = null;
         if (compare(version, current) > 0) {
-            Cached cached = kept(c, tag);
-            UpdateFeed.Entry e = cached == null ? null : cached.entry;
+            UpdateFeed.Entry e = kept(c, tag);
             if (e == null) {  // a new release: what the feed says of it is read once
-                FeedAnswer answer = feed(c, null, current);
-                e = answer == null ? null : answer.feed.of(tag);
-                if (e != null) keep(c, tag, e, answer.etag);
+                UpdateFeed feed = feed(c, null, current);
+                e = feed == null ? null : feed.of(tag);
+                if (e != null) keep(c, tag, e);
             }
-            newer = release(version, e == null ? "" : UpdateFeed.notes(e.html, chinese), tag, false, current);
+            newer = release(version, e == null ? "" : UpdateFeed.notes(e.html, chinese), tag, false, null);
         }
         if (beta) {
-            // The ETag is read from the file before the request, not from preferences after it:
-            // what the request asks about is the entry that file holds.
-            Cached before = kept(c, BETA_TAG);
-            FeedAnswer answer = feed(c, before == null ? null : before.etag, current);  // again: a new build is a changed feed
-            UpdateFeed.Entry e = answer != null ? answer.feed.of(BETA_TAG) : before == null ? null : before.entry;
-            if (answer == null && e == null) {  // said to be as read before, of which nothing was kept
-                answer = feed(c, null, current);
-                e = answer == null ? null : answer.feed.of(BETA_TAG);
+            UpdateFeed feed = feed(c, prefs(c).getString(FEED_ETAG, null), current);  // again: a new build is a changed feed
+            UpdateFeed.Entry e = feed != null ? feed.of(BETA_TAG) : kept(c, BETA_TAG);
+            if (feed == null && e == null) {  // said to be as read before, of which nothing was kept
+                feed = feed(c, null, current);
+                e = feed == null ? null : feed.of(BETA_TAG);
             }
-            if (answer != null && e != null) keep(c, BETA_TAG, e, answer.etag);
-            Release build = e == null ? null : build(e, current, chinese);
+            if (feed != null && e != null) keep(c, BETA_TAG, e);
+            Release build = e == null ? null : build(e, c, current, chinese);
             if (build != null && compareBuild(build.version, current) > 0
                     && (newer == null || compareBuild(build.version, newer.version) > 0)) newer = build;
-        }
-        // Only for the one offered: a HEAD of its APK, or its page where the file is not there.
-        if (newer != null) {
-            String apk = newer.download;
-            if (apk.endsWith(".apk") && !exists(apk, current)) newer = new Release(newer.version, newer.name, newer.notes, newer.page, newer.page, newer.beta);
         }
         return newer;
     }
 
     /** A pre-release build as the feed's entry of it says: its version is the last word of its title. */
-    private static Release build(UpdateFeed.Entry e, String current, boolean chinese) throws IOException {
+    private static Release build(UpdateFeed.Entry e, Context c, String current, boolean chinese) throws IOException {
         String version = UpdateSite.versionOfTitle(e.title);
         if (version.isEmpty() || !Character.isDigit(version.charAt(0)))
             throw new IOException("beta without a version: " + e.title);
-        return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true, current);
-    }
-
-    /** A release of a tag as the site gives it: the APK by the name the workflow gives it, in the browser as before. */
-    private static Release release(String version, String notes, String tag, boolean beta, String current) {
-        return new Release(version, "iDroid " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
-    }
-
-    /** Whether the address has the file (a HEAD, not the file). */
-    private static boolean exists(String url, String current) {
+        String digest;
         try {
-            HttpURLConnection h = open(url, current);
-            h.setRequestMethod("HEAD");
-            try {
-                return h.getResponseCode() == 200;
-            } finally {
-                h.disconnect();
-            }
-        } catch (IOException e) {
-            return false;
+            digest = UpdateSite.digestOf(text(UpdateSite.asset(BETA_TAG) + ".sha256", current));
+        } catch (IOException x) {
+            digest = null;  // nothing beside the build: its size and what it is as a package are what is checked
         }
+        return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true, digest);
+    }
+
+    /** A release of a tag as the site gives it: the APK by the name the workflow gives it, its size said by the download. */
+    private static Release release(String version, String notes, String tag, boolean beta, String digest) {
+        String page = UpdateSite.page(tag), download = UpdateSite.asset(tag);
+        UpdateAsset apk = new UpdateAsset(version, download, page, 0, digest, beta);
+        return new Release(version, "iDroid " + version, notes, download, apk.downloadable() ? apk : null, page, beta);
     }
 
     /** Where the address redirects to, which is not followed: it is the answer. */
@@ -236,81 +233,53 @@ final class UpdateCheck {
         }
     }
 
-    /** The feed, and the ETag its response gave, to be kept with the entry that was read of it. */
-    private static final class FeedAnswer {
-        final UpdateFeed feed;
-        final String etag;
-
-        FeedAnswer(UpdateFeed feed, String etag) {
-            this.feed = feed;
-            this.etag = etag;
-        }
-    }
-
     /** The releases' feed; null where it is the one read before (304, by the ETag kept of it). */
-    private static FeedAnswer feed(Context c, String etag, String current) throws IOException {
+    private static UpdateFeed feed(Context c, String etag, String current) throws IOException {
         HttpURLConnection h = open(UpdateSite.feed(), current);
         if (etag != null) h.setRequestProperty("If-None-Match", etag);
         try {
             int code = h.getResponseCode();
             if (code == 304 && etag != null) return null;
             if (code != 200) throw new IOException("HTTP " + code);
-            UpdateFeed feed;
+            prefs(c).edit().putString(FEED_ETAG, h.getHeaderField("ETag")).apply();
             try (InputStream in = h.getInputStream()) {
-                feed = UpdateFeed.read(in);
+                return UpdateFeed.read(in);
             } catch (IOException e) {
                 throw e;
             } catch (Exception e) {  // the parser's word for a feed that is not one
                 throw new IOException("the feed is not read", e);
             }
-            // Only once the feed is read: the ETag then names the entry that is kept of it.
-            String answer = h.getHeaderField("ETag");
-            return new FeedAnswer(feed, answer);
         } finally {
             h.disconnect();
         }
     }
 
-    /** One lock for the cache's reads and writes: a reader sees the entry and its ETag whole. */
-    private static final Object cacheLock = new Object();
-
-    /** The cached entry and the ETag it was read with, in one critical section. */
-    private static final class Cached {
-        final UpdateFeed.Entry entry;
-        final String etag;
-
-        Cached(UpdateFeed.Entry entry, String etag) {
-            this.entry = entry;
-            this.etag = etag;
-        }
-    }
-
     /** What the feed said of the release of a tag, as it was read (keep); null where nothing was. */
-    private static Cached kept(Context c, String tag) throws IOException {
-        synchronized (cacheLock) {
-            File f = new File(new File(Kernel.home(c), "update-feed"), tag.replace('/', '_') + ".txt");
-            if (!f.isFile()) return null;
-            String all = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-            int etag = all.indexOf('\n'), title = all.indexOf('\n', etag + 1), link = all.indexOf('\n', title + 1);
-            if (etag < 0 || title < 0 || link < 0) return null;
-            // The ETag is kept with the entry it was read with, so a 304 names the same thing.
-            return new Cached(new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(etag + 1, title), all.substring(link + 1)),
-                    all.substring(0, etag));
-        }
+    private static UpdateFeed.Entry kept(Context c, String tag) throws IOException {
+        File f = new File(new File(Kernel.home(c), "update-feed"), tag.replace('/', '_') + ".txt");
+        if (!f.isFile()) return null;
+        String all = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        int title = all.indexOf('\n'), link = all.indexOf('\n', title + 1);
+        if (title < 0 || link < 0) return null;
+        return new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(0, title), all.substring(link + 1));
     }
 
-    private static void keep(Context c, String tag, UpdateFeed.Entry e, String etag) throws IOException {
-        synchronized (cacheLock) {
-            File dir = new File(Kernel.home(c), "update-feed");
-            Files.createDirectories(dir.toPath());
-            File f = new File(dir, tag.replace('/', '_') + ".txt"),
-                    next = new File(f.getPath() + "." + Thread.currentThread().getId() + ".new");
-            // Written whole or not at all: a reader never sees a half-written entry and its ETag.
-            Files.write(next.toPath(), (etag + "\n" + e.title + "\n" + e.link + "\n" + e.html).getBytes(StandardCharsets.UTF_8));
-            if (!next.renameTo(f)) {
-                next.delete();
-                throw new IOException("cannot rename " + next);
-            }
+    private static void keep(Context c, String tag, UpdateFeed.Entry e) throws IOException {
+        File dir = new File(Kernel.home(c), "update-feed");
+        Files.createDirectories(dir.toPath());
+        Files.write(new File(dir, tag.replace('/', '_') + ".txt").toPath(),
+                (e.title + "\n" + e.link + "\n" + e.html).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** What the address has, as text (redirects followed). */
+    private static String text(String url, String current) throws IOException {
+        HttpURLConnection h = open(url, current);
+        try {
+            int code = h.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            return read(h.getInputStream());
+        } finally {
+            h.disconnect();
         }
     }
 
@@ -370,14 +339,20 @@ final class UpdateCheck {
         notes.setTextIsSelectable(true);
         int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
         notes.setPadding(pad, pad / 3, pad, 0);
-        Dialogs.Builder b = Dialogs.builder(a)
+        ScrollView scroll = new ScrollView(a);
+        scroll.addView(notes);
+
+        AlertDialog.Builder b = Dialogs.builder(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
-                .setView(notes);
+                .setView(scroll);
+        // Its APK here already (downloaded, not installed): what is offered is the install.
+        int get = r.apk != null && UpdateDownload.ready(a, r.apk.version) != null
+                ? R.string.update_install : R.string.update_download;
         if (atLaunch) {
             // Answered (a button, or back): not shown again in this process.
-            b.setPositiveButton(R.string.update_download, (d, w) -> {
+            b.setPositiveButton(get, (d, w) -> {
                 pending = null;
-                open(a, r.download);
+                get(a, r);
             });
             b.setOnCancelListener(d -> pending = null);
             b.setNegativeButton(R.string.update_later, (d, w) -> {
@@ -396,11 +371,22 @@ final class UpdateCheck {
                 });
             }
         } else {
-            b.setPositiveButton(R.string.update_download, (d, w) -> open(a, r.download));
+            b.setPositiveButton(get, (d, w) -> get(a, r));
             b.setNegativeButton(R.string.update_later, null);
             b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
         }
         b.show();
+    }
+
+    /** The release's APK: in the app where GitHub gives the file (UpdateDownload), else in the browser. */
+    private static void get(Activity a, Release r) {
+        if (r.apk == null) {
+            open(a, r.download);
+            return;
+        }
+        int found = UpdateDownload.start(a, r.apk);
+        if (found == UpdateDownload.READY) UpdateActivity.open(a, r.apk);
+        else if (found == UpdateDownload.UNAVAILABLE) open(a, r.download);  // the firmware's download or install has the service
     }
 
     static String currentVersion(Context c) {
@@ -436,17 +422,21 @@ final class UpdateCheck {
         h.setRequestProperty("User-Agent", "iDroid/" + current);
         try {
             int code = h.getResponseCode();
-            if ((code == 403 || code == 429) && "0".equals(h.getHeaderField("X-RateLimit-Remaining"))) throw new Limited();
+            if (code == 403 && "0".equals(h.getHeaderField("X-RateLimit-Remaining"))) throw new Limited();
             if (code != 200) throw new java.io.IOException("HTTP " + code);
             JSONObject j = new JSONObject(read(h.getInputStream()));
             String tag = j.getString("tag_name");
             String page = j.optString("html_url", "https://github.com/" + REPO + "/releases/latest");
             String download = page;
+            long size = 0;
+            String digest = null;
             JSONArray assets = j.optJSONArray("assets");
             for (int i = 0; assets != null && i < assets.length(); i++) {
                 JSONObject asset = assets.getJSONObject(i);
                 if (asset.optString("name").toLowerCase(Locale.ROOT).endsWith(".apk")) {
                     download = asset.optString("browser_download_url", page);
+                    size = asset.optLong("size", 0);
+                    digest = UpdateAsset.digest(asset.optString("digest", null));
                     break;
                 }
             }
@@ -455,7 +445,10 @@ final class UpdateCheck {
             if (version.startsWith("v") || version.startsWith("V")) version = version.substring(1);
             if (beta && (version.isEmpty() || !Character.isDigit(version.charAt(0))))
                 throw new java.io.IOException("beta without a version: " + name);
-            return new Release(version, name, notes(j.optString("body", ""), chinese), download, page, beta);
+            // What the app can ask for itself (UpdateAsset); a file it cannot is had in the browser.
+            UpdateAsset apk = new UpdateAsset(version, download, page, size, digest, beta);
+            return new Release(version, name, notes(j.optString("body", ""), chinese), download,
+                    apk.downloadable() ? apk : null, page, beta);
         } finally {
             h.disconnect();
         }

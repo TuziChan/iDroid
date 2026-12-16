@@ -35,6 +35,16 @@ public class UpdateSiteTest {
             throw new AssertionError();
         if (!UpdateSite.latest().equals(site + "latest") || !UpdateSite.feed().equals("https://github.com/tiann/iDroid/releases.atom"))
             throw new AssertionError();
+        if (!new UpdateAsset(UpdateSite.versionOfTag("v0.9"), UpdateSite.asset("v0.9"), UpdateSite.page("v0.9"), 0, null, false)
+                .downloadable())
+            throw new AssertionError();
+
+        // The digest beside a pre-release build: sha256sum's line.
+        String hex = "0590363a52d5b35c2fd932fe78afd2d68f079ba5f1d38dcdfa33ec4eaea7a6d7";
+        if (!hex.equals(UpdateSite.digestOf(hex + "  iDroid-beta.apk\n")) || !hex.equals(UpdateSite.digestOf(hex))
+                || UpdateSite.digestOf("not a digest") != null || UpdateSite.digestOf("") != null
+                || UpdateSite.digestOf(null) != null)
+            throw new AssertionError();
         System.out.println("UpdateSite OK");
     }
 }
