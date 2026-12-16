@@ -187,6 +187,11 @@ final class UpdateCheck {
             if (build != null && compareBuild(build.version, current) > 0
                     && (newer == null || compareBuild(build.version, newer.version) > 0)) newer = build;
         }
+        // Only for the one offered: a HEAD of its APK, or its page where the file is not there.
+        if (newer != null) {
+            String apk = newer.download;
+            if (apk.endsWith(".apk") && !exists(apk, current)) newer = new Release(newer.version, newer.name, newer.notes, newer.page, newer.page, newer.beta);
+        }
         return newer;
     }
 
@@ -198,14 +203,9 @@ final class UpdateCheck {
         return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true, current);
     }
 
-    /**
-     * A release of a tag as the site gives it: the APK by the name the workflow gives it, or the
-     * release's page where that file is not there (a release without one, a tag the workflow has
-     * not built). The page is what the browser had before.
-     */
-    private static Release release(String version, String notes, String tag, boolean beta, String current) throws IOException {
-        String page = UpdateSite.page(tag), apk = UpdateSite.asset(tag);
-        return new Release(version, "iDroid " + version, notes, exists(apk, current) ? apk : page, page, beta);
+    /** A release of a tag as the site gives it: the APK by the name the workflow gives it, in the browser as before. */
+    private static Release release(String version, String notes, String tag, boolean beta, String current) {
+        return new Release(version, "iDroid " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
     }
 
     /** Whether the address has the file (a HEAD, not the file). */
@@ -265,29 +265,19 @@ final class UpdateCheck {
         File f = new File(new File(Kernel.home(c), "update-feed"), tag.replace('/', '_') + ".txt");
         if (!f.isFile()) return null;
         String all = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
-        int title = all.indexOf('\n'), link = all.indexOf('\n', title + 1);
-        if (title < 0 || link < 0) return null;
-        return new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(0, title), all.substring(link + 1));
+        int etag = all.indexOf('\n'), title = all.indexOf('\n', etag + 1), link = all.indexOf('\n', title + 1);
+        if (etag < 0 || title < 0 || link < 0) return null;
+        // The ETag is kept with the entry it was read with, so a 304 names the same thing.
+        prefs(c).edit().putString(FEED_ETAG, all.substring(0, etag)).apply();
+        return new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(etag + 1, title), all.substring(link + 1));
     }
 
     private static void keep(Context c, String tag, UpdateFeed.Entry e, String etag) throws IOException {
         File dir = new File(Kernel.home(c), "update-feed");
         Files.createDirectories(dir.toPath());
         Files.write(new File(dir, tag.replace('/', '_') + ".txt").toPath(),
-                (e.title + "\n" + e.link + "\n" + e.html).getBytes(StandardCharsets.UTF_8));
+                (etag + "\n" + e.title + "\n" + e.link + "\n" + e.html).getBytes(StandardCharsets.UTF_8));
         prefs(c).edit().putString(FEED_ETAG, etag).apply();
-    }
-
-    /** What the address has, as text (redirects followed). */
-    private static String text(String url, String current) throws IOException {
-        HttpURLConnection h = open(url, current);
-        try {
-            int code = h.getResponseCode();
-            if (code != 200) throw new IOException("HTTP " + code);
-            return read(h.getInputStream());
-        } finally {
-            h.disconnect();
-        }
     }
 
     private static HttpURLConnection open(String url, String current) throws IOException {
