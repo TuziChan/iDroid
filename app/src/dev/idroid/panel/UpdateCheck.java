@@ -157,8 +157,7 @@ final class UpdateCheck {
      * redirects, its notes, where it is newer, from the feed. A pre-release build by the
      * feed's entry of its tag, whose title has its version: the feed is asked again each time,
      * for it changes with every build, and a 304 says it is the one read before, of which what
-     * was kept serves. The APK is had by the name the workflow gives it, its size said by the
-     * download itself; a pre-release's digest by the file the workflow puts beside it.
+     * was kept serves.
      */
     private static Release site(Context c, String current, boolean chinese, boolean beta) throws IOException {
         String tag = UpdateSite.tagOf(redirect(UpdateSite.latest(), current));
