@@ -170,19 +170,20 @@ final class UpdateCheck {
             if (e == null) {  // a new release: what the feed says of it is read once
                 UpdateFeed feed = feed(c, null, current);
                 e = feed == null ? null : feed.of(tag);
-                if (e != null) keep(c, tag, e);
+                if (e != null) keep(c, tag, e, prefs(c).getString(FEED_ETAG, null));
             }
-            newer = release(version, e == null ? "" : UpdateFeed.notes(e.html, chinese), tag, false);
+            newer = release(version, e == null ? "" : UpdateFeed.notes(e.html, chinese), tag, false, current);
         }
         if (beta) {
+            // The ETag and the entry it was read with are kept together: a 304 then says what was read before, not something older.
             UpdateFeed feed = feed(c, prefs(c).getString(FEED_ETAG, null), current);  // again: a new build is a changed feed
             UpdateFeed.Entry e = feed != null ? feed.of(BETA_TAG) : kept(c, BETA_TAG);
             if (feed == null && e == null) {  // said to be as read before, of which nothing was kept
                 feed = feed(c, null, current);
                 e = feed == null ? null : feed.of(BETA_TAG);
             }
-            if (feed != null && e != null) keep(c, BETA_TAG, e);
-            Release build = e == null ? null : build(e, chinese);
+            if (feed != null && e != null) keep(c, BETA_TAG, e, prefs(c).getString(FEED_ETAG, null));
+            Release build = e == null ? null : build(e, current, chinese);
             if (build != null && compareBuild(build.version, current) > 0
                     && (newer == null || compareBuild(build.version, newer.version) > 0)) newer = build;
         }
@@ -190,16 +191,36 @@ final class UpdateCheck {
     }
 
     /** A pre-release build as the feed's entry of it says: its version is the last word of its title. */
-    private static Release build(UpdateFeed.Entry e, boolean chinese) throws IOException {
+    private static Release build(UpdateFeed.Entry e, String current, boolean chinese) throws IOException {
         String version = UpdateSite.versionOfTitle(e.title);
         if (version.isEmpty() || !Character.isDigit(version.charAt(0)))
             throw new IOException("beta without a version: " + e.title);
-        return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true);
+        return release(version, UpdateFeed.notes(e.html, chinese), BETA_TAG, true, current);
     }
 
-    /** A release of a tag as the site gives it: the APK by the name the workflow gives it, in the browser as before. */
-    private static Release release(String version, String notes, String tag, boolean beta) {
-        return new Release(version, "iDroid " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
+    /**
+     * A release of a tag as the site gives it: the APK by the name the workflow gives it, or the
+     * release's page where that file is not there (a release without one, a tag the workflow has
+     * not built). The page is what the browser had before.
+     */
+    private static Release release(String version, String notes, String tag, boolean beta, String current) throws IOException {
+        String page = UpdateSite.page(tag), apk = UpdateSite.asset(tag);
+        return new Release(version, "iDroid " + version, notes, exists(apk, current) ? apk : page, page, beta);
+    }
+
+    /** Whether the address has the file (a HEAD, not the file). */
+    private static boolean exists(String url, String current) {
+        try {
+            HttpURLConnection h = open(url, current);
+            h.setRequestMethod("HEAD");
+            try {
+                return h.getResponseCode() == 200;
+            } finally {
+                h.disconnect();
+            }
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** Where the address redirects to, which is not followed: it is the answer. */
@@ -223,14 +244,17 @@ final class UpdateCheck {
             int code = h.getResponseCode();
             if (code == 304 && etag != null) return null;
             if (code != 200) throw new IOException("HTTP " + code);
-            prefs(c).edit().putString(FEED_ETAG, h.getHeaderField("ETag")).apply();
+            UpdateFeed feed;
             try (InputStream in = h.getInputStream()) {
-                return UpdateFeed.read(in);
+                feed = UpdateFeed.read(in);
             } catch (IOException e) {
                 throw e;
             } catch (Exception e) {  // the parser's word for a feed that is not one
                 throw new IOException("the feed is not read", e);
             }
+            // Only once the feed is read: the ETag then names the entry that is kept of it.
+            prefs(c).edit().putString(FEED_ETAG, h.getHeaderField("ETag")).apply();
+            return feed;
         } finally {
             h.disconnect();
         }
@@ -246,11 +270,12 @@ final class UpdateCheck {
         return new UpdateFeed.Entry(all.substring(title + 1, link), all.substring(0, title), all.substring(link + 1));
     }
 
-    private static void keep(Context c, String tag, UpdateFeed.Entry e) throws IOException {
+    private static void keep(Context c, String tag, UpdateFeed.Entry e, String etag) throws IOException {
         File dir = new File(Kernel.home(c), "update-feed");
         Files.createDirectories(dir.toPath());
         Files.write(new File(dir, tag.replace('/', '_') + ".txt").toPath(),
                 (e.title + "\n" + e.link + "\n" + e.html).getBytes(StandardCharsets.UTF_8));
+        prefs(c).edit().putString(FEED_ETAG, etag).apply();
     }
 
     /** What the address has, as text (redirects followed). */
@@ -390,7 +415,7 @@ final class UpdateCheck {
         h.setRequestProperty("User-Agent", "iDroid/" + current);
         try {
             int code = h.getResponseCode();
-            if (code == 403 && "0".equals(h.getHeaderField("X-RateLimit-Remaining"))) throw new Limited();
+            if ((code == 403 || code == 429) && "0".equals(h.getHeaderField("X-RateLimit-Remaining"))) throw new Limited();
             if (code != 200) throw new java.io.IOException("HTTP " + code);
             JSONObject j = new JSONObject(read(h.getInputStream()));
             String tag = j.getString("tag_name");
