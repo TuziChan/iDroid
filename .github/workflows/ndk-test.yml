@@ -2,6 +2,8 @@ name: ndk-test
 on: [push]
 permissions:
   contents: read
+env:
+  NDK_VERSION: 29.0.14206865
 jobs:
   test:
     runs-on: [self-hosted, linux, x64, nas]
