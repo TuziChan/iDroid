@@ -44,7 +44,7 @@ public final class UpdateActivity extends Activity {
 
     private PackageInstaller installer;
     private UpdateAsset asset;
-    private AlertDialog dialog;
+    private Dialogs.Modal dialog;
     private int session = -1;  // the one handed to Android, until it is answered
     private boolean asked;     // out for Android's leave to install: onResume answers it
     private boolean registered;
@@ -273,7 +273,7 @@ public final class UpdateActivity extends Activity {
      * rule, so it is said; it can be tried all the same, for a system that makes an exception.
      */
     private void wrongFile(String text, int problem) {
-        AlertDialog.Builder b = Dialogs.builder(this)
+        Dialogs.Builder b = Dialogs.builder(this)
                 .setTitle(R.string.update_wrong_file_title)
                 .setMessage(text)
                 .setNegativeButton(android.R.string.cancel, (d, w) -> finish());
@@ -300,7 +300,7 @@ public final class UpdateActivity extends Activity {
         return getString(R.string.update_install_title, asset.version);
     }
 
-    private AlertDialog show(AlertDialog.Builder b) {
+    private Dialogs.Modal show(Dialogs.Builder b) {
         if (dialog != null) dialog.dismiss();
         // Back is as its leaving button: what is left is no empty window over the screen.
         b.setOnCancelListener(d -> finish());
