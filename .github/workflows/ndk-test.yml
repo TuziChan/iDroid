@@ -16,6 +16,7 @@ jobs:
           sudo apt-get install -y -q wget unzip openjdk-17-jdk
           export ANDROID_HOME=/opt/android-sdk
           sudo mkdir -p $ANDROID_HOME/cmdline-tools
+          sudo chown -R $USER:$USER $ANDROID_HOME
           cd /tmp
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           sudo unzip -q commandlinetools-linux-11076708_latest.zip -d $ANDROID_HOME/cmdline-tools
