@@ -18,7 +18,7 @@ jobs:
           wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q commandlinetools-linux-11076708_latest.zip -d $ANDROID_HOME/cmdline-tools
           rm -rf $ANDROID_HOME/cmdline-tools/latest
-          mv -f $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
+          cp -r $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
           chmod +x $ANDROID_HOME/cmdline-tools/latest/bin/*
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
       - name: Check sdkmanager
