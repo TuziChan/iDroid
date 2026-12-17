@@ -20,6 +20,10 @@ jobs:
           mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
           chmod +x $ANDROID_HOME/cmdline-tools/latest/bin/*
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+      - name: Check sdkmanager
+        run: |
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --version || echo "sdkmanager failed"
+          java -version || echo "java not found"
       - name: NDK
         run: |
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
