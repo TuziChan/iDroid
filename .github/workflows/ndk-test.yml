@@ -10,18 +10,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: Install Android SDK
+      - name: Cache NDK
+        uses: actions/cache@v4
+        with:
+          path: /opt/android-sdk
+          key: android-sdk-${{ env.NDK_VERSION }}
+      - name: Install Android SDK (if not cached)
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q wget unzip openjdk-17-jdk
-          export ANDROID_HOME=/opt/android-sdk
-          sudo mkdir -p $ANDROID_HOME/cmdline-tools
-          sudo chown -R $USER:$USER $ANDROID_HOME
-          cd /tmp
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          sudo unzip -q commandlinetools-linux-11076708_latest.zip -d $ANDROID_HOME/cmdline-tools
-          sudo mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          if [ ! -d "/opt/android-sdk/ndk/$NDK_VERSION" ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q wget unzip openjdk-17-jdk
+            export ANDROID_HOME=/opt/android-sdk
+            sudo mkdir -p $ANDROID_HOME/cmdline-tools
+            sudo chown -R $USER:$USER $ANDROID_HOME
+            cd /tmp
+            wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            sudo unzip -q commandlinetools-linux-11076708_latest.zip -d $ANDROID_HOME/cmdline-tools
+            sudo mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
+            echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          fi
       - name: NDK
         run: |
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
